@@ -24,6 +24,11 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-fixflow}:${POSTGRES_PASSWORD:-fixflow_demo_password}@db:5432/${POSTGRES_DB:-fixflow}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      LOGIN_RATE_LIMIT_PER_EMAIL: ${LOGIN_RATE_LIMIT_PER_EMAIL:-5}
+      LOGIN_RATE_LIMIT_PER_IP: ${LOGIN_RATE_LIMIT_PER_IP:-20}
+      LOGIN_RATE_WINDOW_MINUTES: ${LOGIN_RATE_WINDOW_MINUTES:-15}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:

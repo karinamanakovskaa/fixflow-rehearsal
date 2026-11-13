@@ -1,11 +1,15 @@
 """Uniform error responses: {"error": {code, message, details, request_id}}."""
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+logger = logging.getLogger("fixflow.errors")
 
 
 class ApiError(Exception):
@@ -45,6 +49,7 @@ _HTTP_CODES = {
     404: "NOT_FOUND",
     405: "METHOD_NOT_ALLOWED",
     409: "CONFLICT",
+    429: "RATE_LIMITED",
 }
 
 
@@ -78,6 +83,39 @@ def install_error_handlers(app: FastAPI) -> None:
             ),
         )
 
+    async def integrity_error(request: Request, exc: Exception) -> JSONResponse:
+        # Safety net: a DB constraint rejected the write and no service mapped it to a
+        # specific error. Report a conflict; never a success, never the SQL or parameters.
+        assert isinstance(exc, IntegrityError)  # noqa: S101
+        constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        return JSONResponse(
+            status_code=409,
+            content=error_body(
+                request,
+                "CONSTRAINT_VIOLATION",
+                "The change conflicts with existing data",
+                {"constraint": constraint} if constraint else None,
+            ),
+        )
+
+    async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
+        # Log the type and request id only; messages may contain data we must not log.
+        logger.error(
+            "unhandled error",
+            extra={
+                "fields": {
+                    "request_id": getattr(request.state, "request_id", None),
+                    "error_type": type(exc).__name__,
+                }
+            },
+        )
+        return JSONResponse(
+            status_code=500,
+            content=error_body(request, "INTERNAL_ERROR", "Internal server error"),
+        )
+
     app.add_exception_handler(ApiError, api_error)
+    app.add_exception_handler(IntegrityError, integrity_error)
+    app.add_exception_handler(Exception, unhandled_error)
     app.add_exception_handler(StarletteHTTPException, http_error)
     app.add_exception_handler(RequestValidationError, validation_error)

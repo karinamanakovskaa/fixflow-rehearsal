@@ -10,14 +10,14 @@ from alembic import context
 from sqlalchemy import create_engine, pool
 
 from app.core.config import get_settings
+from app.models import Base
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-# No ORM models yet; later phases set this to the declarative Base.metadata.
-target_metadata = None
+target_metadata = Base.metadata
 
 
 def _database_url() -> str:

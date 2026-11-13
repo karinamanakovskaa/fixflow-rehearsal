@@ -13,6 +13,8 @@ def make_engine(url: str, connect_timeout: int = 3) -> Engine:
     return create_engine(
         url,
         pool_pre_ping=True,
+        # Keep bound values (passwords hashes, tokens, personal data) out of error messages.
+        hide_parameters=True,
         connect_args={"connect_timeout": connect_timeout},
     )
 

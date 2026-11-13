@@ -1,0 +1,128 @@
+"""Request dependencies: current session, organization context and role checks.
+
+Every org-scoped endpoint depends on `get_org_context`, which on *every* request:
+1. authenticates the session (cookie for web, `Authorization: Bearer` for mobile);
+2. reads the explicitly selected org from the `X-Org-Id` header (ROLE-02, AUTH-03);
+3. verifies an active membership in an active organization, else 404 (no existence leak).
+
+Role checks are layered on top with `require_roles(...)` -> 403.
+
+CSRF: browsers cannot send the custom `X-Org-Id` header cross-site without a CORS
+preflight, which our allowlist rejects; so cookie-authenticated unsafe requests from a
+foreign site cannot reach org endpoints. Login and logout (no org) check `Origin`.
+"""
+
+import ipaddress
+import uuid
+from collections.abc import Callable
+from typing import Annotated
+
+from fastapi import Depends, Header, Request
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.context import AuthContext, OrgContext
+from app.core.errors import ApiError
+from app.db import get_db
+from app.models import Organization, OrganizationMembership
+from app.models.enums import Role
+from app.services.auth import resolve_session
+
+DbSession = Annotated[Session, Depends(get_db)]
+
+
+def client_ip(request: Request) -> str | None:
+    """Peer IP address, or None if it is not a valid IP (e.g. in-process test clients)."""
+    host = request.client.host if request.client else None
+    if host is None:
+        return None
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        return None
+
+
+def request_id_of(request: Request) -> str | None:
+    return getattr(request.state, "request_id", None)
+
+
+def check_origin(request: Request) -> None:
+    """Reject browser requests from origins outside the CORS allowlist (login/logout)."""
+    origin = request.headers.get("origin")
+    if origin is not None and origin not in get_settings().cors_origin_list:
+        raise ApiError(403, "ORIGIN_NOT_ALLOWED", "Request origin is not allowed")
+
+
+def _extract_token(request: Request) -> str | None:
+    auth = request.headers.get("authorization")
+    if auth:
+        scheme, _, value = auth.partition(" ")
+        if scheme.lower() != "bearer" or not value.strip():
+            raise ApiError(401, "UNAUTHENTICATED", "Malformed Authorization header")
+        return value.strip()
+    return request.cookies.get(get_settings().session_cookie_name)
+
+
+def get_auth(request: Request, db: DbSession) -> AuthContext:
+    token = _extract_token(request)
+    if not token:
+        raise ApiError(401, "UNAUTHENTICATED", "Authentication required")
+    session, user = resolve_session(db, token)
+    return AuthContext(
+        session=session, user=user, request_id=request_id_of(request), ip=client_ip(request)
+    )
+
+
+Auth = Annotated[AuthContext, Depends(get_auth)]
+
+
+def get_org_context(
+    auth: Auth,
+    db: DbSession,
+    x_org_id: Annotated[str | None, Header(alias="X-Org-Id")] = None,
+) -> OrgContext:
+    if not x_org_id:
+        raise ApiError(400, "ORG_HEADER_REQUIRED", "X-Org-Id header is required")
+    try:
+        org_id = uuid.UUID(x_org_id)
+    except ValueError as exc:
+        raise ApiError(400, "ORG_HEADER_INVALID", "X-Org-Id must be a UUID") from exc
+
+    row = db.execute(
+        select(Organization, OrganizationMembership)
+        .join(OrganizationMembership, OrganizationMembership.organization_id == Organization.id)
+        .where(
+            Organization.id == org_id,
+            Organization.is_active.is_(True),
+            OrganizationMembership.user_id == auth.user.id,
+            OrganizationMembership.is_active.is_(True),
+        )
+    ).first()
+    if row is None:
+        # Same answer for "no such org" and "not your org": existence is not revealed.
+        raise ApiError(404, "ORG_NOT_FOUND", "Organization not found")
+    org, membership = row
+    return OrgContext(auth=auth, org=org, membership=membership)
+
+
+OrgCtx = Annotated[OrgContext, Depends(get_org_context)]
+
+
+def require_roles(*roles: Role) -> Callable[[OrgContext], OrgContext]:
+    allowed = frozenset(roles)
+
+    def dependency(ctx: OrgCtx) -> OrgContext:
+        if ctx.role not in allowed:
+            raise ApiError(
+                403,
+                "FORBIDDEN_ROLE",
+                "Your role in this organization does not allow this action",
+                {"role": ctx.role.value, "allowed": sorted(r.value for r in allowed)},
+            )
+        return ctx
+
+    return dependency
+
+
+AdminCtx = Annotated[OrgContext, Depends(require_roles(Role.ADMIN))]

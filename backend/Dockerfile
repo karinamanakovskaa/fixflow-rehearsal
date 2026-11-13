@@ -14,6 +14,10 @@ WORKDIR /app
 # Install dependencies first (cached layer), exactly as locked.
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --frozen --no-dev --no-install-project
+# `docker compose exec backend uv run ...` must reuse this environment, never re-sync,
+# and needs a cache dir the unprivileged runtime user can write.
+ENV UV_NO_SYNC=1 \
+    UV_CACHE_DIR=/tmp/uv-cache
 
 COPY alembic.ini ./
 COPY alembic ./alembic

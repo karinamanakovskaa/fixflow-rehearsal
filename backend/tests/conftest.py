@@ -72,19 +72,57 @@ def db_engine(db_url: str) -> Iterator[Engine]:
     engine.dispose()
 
 
+# Peer address used by the in-process test client (TEST-NET-3, never a real host).
+TEST_CLIENT_IP = "203.0.113.10"
+
+
 @pytest.fixture
-def client(db_engine: Engine) -> Iterator[TestClient]:
-    """API client whose requests use the test database."""
-    factory = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
+def clean_db(db_engine: Engine) -> None:
+    """Empty every table (except alembic_version) so each test starts from zero.
+
+    audit_events is append-only through a trigger on UPDATE/DELETE; TRUNCATE is a
+    separate privilege used only here, by the test owner, on the *_test database.
+    """
+    with db_engine.begin() as conn:
+        tables = conn.execute(
+            text(
+                "SELECT tablename FROM pg_tables WHERE schemaname = 'public' "
+                "AND tablename <> 'alembic_version'"
+            )
+        ).scalars()
+        names = ", ".join(f'"{t}"' for t in tables)
+        if names:
+            conn.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
+
+
+@pytest.fixture
+def session_factory(db_engine: Engine, clean_db: None) -> sessionmaker[Session]:
+    return sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
+
+
+@pytest.fixture
+def db(session_factory: sessionmaker[Session]) -> Iterator[Session]:
+    """A session for arranging data and asserting on it directly in the database."""
+    session = session_factory()
+    try:
+        yield session
+    finally:
+        session.rollback()
+        session.close()
+
+
+@pytest.fixture
+def client(session_factory: sessionmaker[Session]) -> Iterator[TestClient]:
+    """API client whose requests use the (cleaned) test database."""
 
     def _get_test_db() -> Iterator[Session]:
-        session = factory()
+        session = session_factory()
         try:
             yield session
         finally:
             session.close()
 
     app.dependency_overrides[get_db] = _get_test_db
-    with TestClient(app) as c:
+    with TestClient(app, client=(TEST_CLIENT_IP, 50000)) as c:
         yield c
     app.dependency_overrides.clear()
