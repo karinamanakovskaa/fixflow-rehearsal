@@ -135,6 +135,10 @@ def _check_sla_states_include_at_risk_and_overdue(db: Session, seeded: datetime)
     # Every overdue open request was escalated exactly once (SLA-06).
     escalations = db.scalars(select(SlaEscalation.request_id)).all()
     assert sorted(escalations) == sorted(r.id for r in overdue_open)
+    # A handful of overdue open requests, not a wall of red (about 5 scenario requests;
+    # PM visits are left out: the test moves "now" but they are created at the real time).
+    scenario_overdue = [r for r in overdue_open if r.maintenance_plan_id is None]
+    assert 3 <= len(scenario_overdue) <= 6, [r.title for r in scenario_overdue]
     assert any(r.sla_final_status == SlaStatus.OVERDUE for r in requests), "late and closed"
 
 
