@@ -415,6 +415,8 @@ def test_every_offered_action_is_accepted_by_the_server(env: Env) -> None:
             body["reason"] = "Needed by the rules"
         if offered[target]["note_required"]:
             body["note"] = FINAL_NOTE
+        if offered[target]["photo_required"]:
+            env.work_photo(req.id)
         assert env.move(req.id, env.technician, target, **body).status_code == 200
 
 

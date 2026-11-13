@@ -418,6 +418,8 @@ def test_completed_and_canceled_visits_are_kept(sched: Sched) -> None:
     assert sched.assign(done, env.tech_a, "09:00", "10:00").status_code == 201
     for to in ("ACCEPTED", "IN_PROGRESS", "COMPLETED"):
         note = FINAL_NOTE if to == "COMPLETED" else None
+        if to == "COMPLETED":
+            env.work_photo(done.id)  # LIFE-05
         assert env.move(done.id, env.technician, to, note=note).status_code == 200
     assert sched.assign(canceled, env.tech_a, "11:00", "12:00").status_code == 201
     assert env.move(canceled.id, env.dispatcher, "CANCELED", reason="Duplicate").status_code == 200

@@ -17,18 +17,23 @@ from sqlalchemy.orm import Session
 from app.core.context import OrgContext
 from app.core.errors import ApiError
 from app.domain import lifecycle
-from app.models import User, WorkNote
+from app.models import OrganizationMembership, ServiceRequest, User, WorkNote
 from app.models.enums import NoteVisibility, Role
 from app.schemas import requests as s
 from app.schemas.common import Page, PageParams
-from app.services import idempotency
+from app.schemas.files import FileOut
+from app.services import events, files, idempotency
 from app.services.common import count_and_page
 from app.services.request_access import get_visible_request
 
 NOTE_SCOPE = "note.create"
 
 
-def note_out(note: WorkNote, author_name: str | None = None) -> s.NoteOut:
+def note_out(
+    note: WorkNote,
+    author_name: str | None = None,
+    attachments: list[FileOut] | None = None,
+) -> s.NoteOut:
     return s.NoteOut(
         id=note.id,
         request_id=note.request_id,
@@ -38,6 +43,15 @@ def note_out(note: WorkNote, author_name: str | None = None) -> s.NoteOut:
         author_user_id=note.author_user_id,
         author_name=author_name,
         created_at=note.created_at,
+        attachments=attachments or [],
+    )
+
+
+def _customer_user(db: Session, req: ServiceRequest) -> uuid.UUID | None:
+    return db.scalar(
+        select(OrganizationMembership.user_id).where(
+            OrganizationMembership.id == req.customer_membership_id
+        )
     )
 
 
@@ -50,6 +64,7 @@ def add_note(
     visibility: NoteVisibility,
     client_command_id: uuid.UUID,
     kind: str = "NOTE",
+    attachment_ids: list[uuid.UUID] | None = None,
 ) -> s.NoteOut:
     """Append a note. Same command id + same content -> the original note;
     same id + other content -> 409 IDEMPOTENCY_KEY_REUSED."""
@@ -60,6 +75,7 @@ def add_note(
         "kind": kind,
         "visibility": visibility.value,
         "body": body,
+        "attachment_ids": sorted(str(a) for a in attachment_ids or []),
     }
 
     def execute() -> s.NoteOut:
@@ -83,7 +99,20 @@ def add_note(
             # The id is already used by another user's note in this org.
             db.rollback()
             raise idempotency.key_reused_error(NOTE_SCOPE) from exc
-        return note_out(note, ctx.user.full_name)
+        attached = files.attach_to_note(db, ctx, req, note, attachment_ids or [])
+        # Internal notes never reach the customer's stream (COMM-01).
+        audience = events.request_audience(db, req)
+        if visibility is NoteVisibility.INTERNAL:
+            audience = [u for u in audience if u != _customer_user(db, req)]
+        events.publish(
+            db,
+            ctx.org_id,
+            "note.created",
+            request_id=req.id,
+            audience=audience,
+            data={"note_id": str(note.id), "visibility": visibility.value},
+        )
+        return note_out(note, ctx.user.full_name, attached)
 
     return idempotency.run(
         db,
@@ -107,5 +136,7 @@ def list_notes(
     if ctx.role is Role.CUSTOMER:
         stmt = stmt.where(WorkNote.visibility == NoteVisibility.PUBLIC.value)
     total, stmt = count_and_page(db, stmt.order_by(WorkNote.created_at, WorkNote.id), page)
-    items = [note_out(note, name) for note, name in db.execute(stmt).all()]
+    rows = db.execute(stmt).all()
+    attached = files.note_attachments(db, ctx, [note.id for note, _ in rows])
+    items = [note_out(note, name, attached.get(note.id)) for note, name in rows]
     return Page(items=items, total=total, limit=page.limit, offset=page.offset)

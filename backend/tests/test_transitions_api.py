@@ -66,6 +66,8 @@ def test_every_allowed_transition_succeeds_and_is_recorded(env: Env) -> None:
         for role in sorted(roles):
             attempts += 1
             req = _prepared(env, from_status)
+            if to_status == "COMPLETED":
+                env.work_photo(req.id)  # LIFE-05: a photo of the work is required
             resp = env.move(req.id, _headers_for(env, role), to_status, **FULL_BODY)
             if resp.status_code != 200 or resp.json()["status"] != to_status:
                 failures.append((from_status, to_status, role, resp.status_code, resp.text))
@@ -272,6 +274,8 @@ def test_assignment_follows_the_work(env: Env) -> None:
         ("COMPLETED", {"note": FINAL_NOTE}, "COMPLETED"),
     ]
     for to_status, body, assignment_status in steps:
+        if to_status == "COMPLETED":
+            env.work_photo(req.id)  # LIFE-05
         resp = env.move(req.id, env.technician, to_status, **body)
         assert resp.status_code == 200, resp.text
         env.db.expire_all()
@@ -307,6 +311,7 @@ def test_completion_needs_a_final_note_of_20_characters(env: Env) -> None:
         resp = env.move(req.id, env.technician, "COMPLETED", note=note)
         assert resp.status_code == 422, note
         assert resp.json()["error"]["code"] == "COMPLETION_NOTE_REQUIRED"
+    env.work_photo(req.id)  # LIFE-05: the photo rule is tested in test_completion_photo.py
     resp = env.move(req.id, env.technician, "COMPLETED", note="z" * 20)
     assert resp.status_code == 200, resp.text
     timeline = env.get(f"/requests/{req.id}", env.customer).json()["timeline"]

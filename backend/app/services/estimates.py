@@ -30,7 +30,7 @@ from app.models import Estimate, EstimateLine, InventoryItem, ServiceRequest, Us
 from app.models.enums import EstimateStatus, RequestStatus, Role
 from app.schemas import estimates as s
 from app.schemas.common import Page, PageParams
-from app.services import idempotency, notifications
+from app.services import events, idempotency, notifications
 from app.services.common import audit, count_and_page, utcnow
 from app.services.request_access import get_visible_request
 
@@ -366,6 +366,7 @@ def submit(db: Session, ctx: OrgContext, estimate_id: uuid.UUID) -> s.EstimateOu
             {"status": previous.status, "version": previous.version},
             {"status": "SUPERSEDED", "by_estimate_id": est.id, "request_id": req.id},
         )
+    notifications.estimate_submitted(db, ctx, req, est)
     db.commit()
     return estimate_out(db, est)
 
@@ -407,6 +408,9 @@ def withdraw(
         {"status": before_status, "version": est.version},
         {"status": est.status, "reason": body.reason, "request_id": est.request_id},
     )
+    withdrawn_from = db.get(ServiceRequest, est.request_id)
+    if withdrawn_from is not None:
+        events.request_changed(db, withdrawn_from, "estimate.withdrawn")
     db.commit()
     return estimate_out(db, est)
 

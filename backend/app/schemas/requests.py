@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.enums import AssetStatus, NoteVisibility, Priority, RequestStatus
+from app.schemas.files import FileOut
 
 _STRIP = ConfigDict(str_strip_whitespace=True)
 
@@ -111,6 +112,7 @@ class AllowedAction(BaseModel):
     to_status: RequestStatus | None = None
     reason_required: bool = False
     note_required: bool = False
+    photo_required: bool = False
 
 
 class TimelineEntry(BaseModel):
@@ -147,7 +149,7 @@ class RequestDetail(BaseModel):
     estimate: dict[str, Any] | None = None
     sla: dict[str, Any] | None = None
     materials: list[dict[str, Any]] = Field(default_factory=list)
-    attachments: list[dict[str, Any]] = Field(default_factory=list)
+    attachments: list[FileOut] = Field(default_factory=list)
     allowed_actions: list[AllowedAction]
     timeline: list[TimelineEntry]
 
@@ -207,6 +209,11 @@ class NoteIn(BaseModel):
         description="Client-generated id (required). A retry with the same id and the same "
         "content returns the original note; other content -> 409 IDEMPOTENCY_KEY_REUSED"
     )
+    attachment_ids: list[uuid.UUID] = Field(
+        default_factory=list,
+        max_length=3,
+        description="Files uploaded before with kind=NOTE to this request by the same user",
+    )
 
 
 class NoteOut(BaseModel):
@@ -218,6 +225,7 @@ class NoteOut(BaseModel):
     author_user_id: uuid.UUID
     author_name: str | None = None
     created_at: datetime
+    attachments: list[FileOut] = Field(default_factory=list)
 
 
 RequestSort = Literal[

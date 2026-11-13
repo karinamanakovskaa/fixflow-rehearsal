@@ -28,7 +28,7 @@ from app.domain import lifecycle_rules as rules
 from app.models import Assignment, RequestStatusHistory, ServiceRequest
 from app.models.enums import AssignmentStatus, RequestStatus, Role
 from app.schemas.requests import AllowedAction, TransitionIn
-from app.services import notifications
+from app.services import files, notifications
 from app.services.assets import add_asset_history
 from app.services.common import audit, utcnow
 from app.services.estimates import start_blocked_by_estimate
@@ -138,14 +138,17 @@ def _check_estimate_approved(db: Session, request: ServiceRequest) -> None:
         raise blocked
 
 
-def _check_completion_evidence(db: Session, request: ServiceRequest, body: TransitionIn) -> None:
+def _check_completion_evidence(
+    db: Session, assignment: Assignment | None, body: TransitionIn
+) -> None:
     """IN_PROGRESS -> COMPLETED (LIFE-05).
 
     - final note: the `note` of this transition, at least 20 characters (stored in the
       status history and shown in the timeline);
     - materials: every write-off already changed stock and created its usage row in one
       transaction (`services/inventory.py`), so there is nothing half-recorded to check;
-    - TODO(phase 5b, COMM-05): at least one valid photo.
+    - photo: at least one valid image uploaded by the assigned technician during this
+      visit (`files.has_completion_photo`); images are validated with Pillow on upload.
     """
     if body.note is None or len(body.note) < COMPLETION_NOTE_MIN_LENGTH:
         raise ApiError(
@@ -155,16 +158,26 @@ def _check_completion_evidence(db: Session, request: ServiceRequest, body: Trans
             f"{COMPLETION_NOTE_MIN_LENGTH} characters",
             {"min_length": COMPLETION_NOTE_MIN_LENGTH},
         )
+    if not files.has_completion_photo(db, assignment):
+        raise ApiError(
+            422,
+            "COMPLETION_PHOTO_REQUIRED",
+            "Completing a request needs at least one photo of the work from this visit",
+        )
 
 
 def _check_extra_conditions(
-    db: Session, request: ServiceRequest, from_status: str, body: TransitionIn
+    db: Session,
+    request: ServiceRequest,
+    assignment: Assignment | None,
+    from_status: str,
+    body: TransitionIn,
 ) -> None:
     to_status = body.to_status.value
     if (from_status, to_status) == (RequestStatus.ACCEPTED, RequestStatus.IN_PROGRESS):
         _check_estimate_approved(db, request)
     if to_status == RequestStatus.COMPLETED:
-        _check_completion_evidence(db, request, body)
+        _check_completion_evidence(db, assignment, body)
 
 
 # --- the transition ---------------------------------------------------------------------
@@ -193,6 +206,9 @@ def transition(
             "assignment.declined" if ctx.role is Role.TECHNICIAN else "assignment.unassigned"
         )
         notifications.assignment_event(db, ctx, event, req, assignment)
+    else:
+        # COMM-03 (completion, rework) + live update; same transaction as the change.
+        notifications.request_transitioned(db, ctx, req, from_status)
     db.commit()
     return req
 
@@ -232,7 +248,7 @@ def apply_transition(
             "NOTE_REQUIRED",
             f"A resolution note is required for {from_status} -> {to_status}",
         )
-    _check_extra_conditions(db, req, from_status, body)
+    _check_extra_conditions(db, req, assignment, from_status, body)
 
     now = utcnow()
     req.status = to_status
@@ -320,6 +336,7 @@ def allowed_actions(
                 reason_required=rules.reason_required(req.status, target, ctx.role.value),
                 note_required=lifecycle.note_required(req.status, target)
                 or target == RequestStatus.COMPLETED,
+                photo_required=target == RequestStatus.COMPLETED,
             )
         )
     if not lifecycle.is_final(req.status):

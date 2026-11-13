@@ -43,6 +43,7 @@ from app.models.enums import (
     AssetStatus,
     AssignmentStatus,
     EstimateStatus,
+    FileKind,
     NoteVisibility,
     PlanFrequency,
     Priority,
@@ -446,6 +447,7 @@ class EvidenceFile(OrgScopedMixin, Base):
     __tablename__ = "evidence_files"
 
     request_id: Mapped[uuid.UUID] = uuid_col(index=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
     note_id: Mapped[uuid.UUID | None] = optional_uuid_col()
     uploaded_by_user_id: Mapped[uuid.UUID] = _user_fk()
     storage_name: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
@@ -462,6 +464,8 @@ class EvidenceFile(OrgScopedMixin, Base):
         UniqueConstraint("organization_id", "client_command_id"),
         org_fk("request_id", "service_requests"),
         org_fk("note_id", "work_notes"),
+        enum_check("kind", FileKind),
+        Index("ix_evidence_files_request_kind", "organization_id", "request_id", "kind"),
         in_check("content_type", ["image/jpeg", "image/png", "image/webp"], "content_type_valid"),
         CheckConstraint("size_bytes > 0 AND size_bytes <= 10485760", name="size_limit"),
         CheckConstraint("width > 0 AND height > 0", name="dimensions_positive"),
@@ -492,6 +496,12 @@ class Notification(OrgScopedMixin, Base):
         org_fk("request_id", "service_requests"),
         UniqueConstraint("organization_id", "recipient_user_id", "dedupe_key"),
         Index("ix_notifications_recipient", "organization_id", "recipient_user_id", "created_at"),
+        Index(
+            "ix_notifications_unread",
+            "organization_id",
+            "recipient_user_id",
+            postgresql_where=text("read_at IS NULL"),
+        ),
     )
 
 

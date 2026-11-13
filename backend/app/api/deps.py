@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Callable
 from typing import Annotated
 
-from fastapi import Depends, Header, Request
+from fastapi import Depends, Header, Query, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -129,6 +129,29 @@ def get_org_context(
 
 
 OrgCtx = Annotated[OrgContext, Depends(get_org_context)]
+
+
+def get_org_context_header_or_query(
+    auth: Auth,
+    db: DbSession,
+    x_org_id: Annotated[str | None, Header(alias="X-Org-Id")] = None,
+    org_id: Annotated[
+        str | None,
+        Query(description="Org id for clients that cannot send X-Org-Id (EventSource, <img>)"),
+    ] = None,
+) -> OrgContext:
+    """Like `get_org_context`, but the org may also come from `?org_id=`.
+
+    Only for read-only GET endpoints that browsers open without custom headers: the live
+    event stream and file content. The session and the membership are checked exactly as
+    in `get_org_context` (it is called with the chosen value).
+    """
+    if x_org_id and org_id and x_org_id != org_id:
+        raise ApiError(400, "ORG_MISMATCH", "X-Org-Id and org_id name different organizations")
+    return get_org_context(auth, db, x_org_id or org_id)
+
+
+OrgCtxHeaderOrQuery = Annotated[OrgContext, Depends(get_org_context_header_or_query)]
 
 
 def require_roles(*roles: Role) -> Callable[[OrgContext], OrgContext]:

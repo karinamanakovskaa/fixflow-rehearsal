@@ -5,6 +5,7 @@ asset for each customer. Org B: admin, customer `multi` (who is DISPATCHER in A)
 category, property and asset. Tokens are created lazily and cached (argon2 is slow).
 """
 
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -37,6 +38,7 @@ from tests.factories import (
     make_world,
     technician_of,
 )
+from tests.images import png
 
 API = "/api/v1"
 # LIFE-05: completing a request needs a final note of at least 20 characters.
@@ -121,6 +123,30 @@ class Env:
 
     def move(self, req_id: object, hdrs: dict[str, str], to: str, **extra: object) -> Response:
         return self.post(f"/requests/{req_id}/transitions", hdrs, {"to_status": to, **extra})
+
+    def upload(
+        self,
+        req_id: object,
+        hdrs: dict[str, str],
+        data: bytes,
+        *,
+        kind: str = "NOTE",
+        filename: str = "photo.png",
+        content_type: str = "image/png",
+        command_id: uuid.UUID | None = None,
+    ) -> Response:
+        return self.client.post(
+            f"{API}/requests/{req_id}/files",
+            headers=hdrs,
+            files={"file": (filename, data, content_type)},
+            data={"kind": kind, "client_command_id": str(command_id or uuid.uuid4())},
+        )
+
+    def work_photo(self, req_id: object, hdrs: dict[str, str] | None = None) -> Response:
+        """LIFE-05: the assigned technician's photo of the work (needed to complete)."""
+        resp = self.upload(req_id, hdrs or self.technician, png("green"), kind="EVIDENCE")
+        assert resp.status_code == 201, resp.text
+        return resp
 
 
 def build_env(client: TestClient, db: Session) -> Env:

@@ -115,6 +115,7 @@ def add_note(request_id: uuid.UUID, body: s.NoteIn, ctx: OrgCtx, db: DbSession) 
         body=body.body,
         visibility=body.visibility,
         client_command_id=body.client_command_id,
+        attachment_ids=body.attachment_ids,
     )
 
 

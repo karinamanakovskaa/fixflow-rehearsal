@@ -24,7 +24,7 @@ from app.models import (
 from app.models.enums import AssetStatus, NoteVisibility, Priority, RequestStatus
 from app.schemas import requests as s
 from app.schemas.common import Page, PageParams
-from app.services import notes
+from app.services import events, files, notes
 from app.services.assets import add_asset_history, get_visible_asset, get_visible_property
 from app.services.common import audit, count_and_page, escape_like, get_in_org
 from app.services.lifecycle import allowed_actions
@@ -128,6 +128,8 @@ def create_request(db: Session, ctx: OrgContext, body: s.RequestCreate) -> Servi
             summary=req.title,
             actor_user_id=ctx.user_id,
         )
+    db.flush()
+    events.request_changed(db, req, "created")
     db.commit()
     return req
 
@@ -356,6 +358,7 @@ def request_detail(db: Session, ctx: OrgContext, req: ServiceRequest) -> s.Reque
         closed_at=req.closed_at,
         created_at=req.created_at,
         updated_at=req.updated_at,
+        attachments=files.list_request_files(db, ctx, req),
         allowed_actions=allowed_actions(db, ctx, req, assignment),
         timeline=build_timeline(db, ctx, req),
     )
@@ -402,6 +405,7 @@ def triage(db: Session, ctx: OrgContext, request_id: uuid.UUID, body: s.TriageIn
         before,
         {**after, "reason": body.reason},
     )
+    events.request_changed(db, req, "triage")
     db.commit()
     return req
 
@@ -434,6 +438,7 @@ def mark_duplicate(
         before,
         {"duplicate_of_id": original.id, "reason": body.reason},
     )
+    events.request_changed(db, req, "duplicate")
     db.commit()
     return req
 

@@ -29,6 +29,9 @@ services:
       LOGIN_RATE_LIMIT_PER_EMAIL: ${LOGIN_RATE_LIMIT_PER_EMAIL:-5}
       LOGIN_RATE_LIMIT_PER_IP: ${LOGIN_RATE_LIMIT_PER_IP:-20}
       LOGIN_RATE_WINDOW_MINUTES: ${LOGIN_RATE_WINDOW_MINUTES:-15}
+      # Fixed path: the named volume `uploads` below keeps the files across rebuilds.
+      UPLOAD_DIR: /data/uploads
+      SSE_HEARTBEAT_SECONDS: ${SSE_HEARTBEAT_SECONDS:-15}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:

@@ -27,6 +27,18 @@ class Settings(BaseSettings):
     login_rate_limit_per_ip: int = 20
     login_rate_window_minutes: int = 15
 
+    # Uploaded images (COMM-05): a persistent volume in compose (`uploads`).
+    upload_dir: str = "/data/uploads"
+    max_upload_bytes: int = 10 * 1024 * 1024  # 10 MiB per file
+    max_image_side: int = 10_000  # pixels, width and height
+    max_image_pixels: int = 40_000_000  # width * height; also guards decompression bombs
+    # Request body limits (SEC-04): multipart uploads may carry one image + form fields.
+    max_body_bytes: int = 1024 * 1024
+    max_upload_body_bytes: int = 10 * 1024 * 1024 + 256 * 1024
+
+    # Live updates (API-06): seconds between SSE heartbeats / session re-checks.
+    sse_heartbeat_seconds: float = 15.0
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

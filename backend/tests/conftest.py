@@ -6,7 +6,10 @@ The database is created if missing and migrated to head once per session.
 """
 
 import os
+import shutil
+import uuid
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from alembic import command
@@ -15,6 +18,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, make_url, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.config import get_settings
 from app.db import get_db, make_engine
 from app.main import app
 
@@ -112,6 +116,19 @@ def db(session_factory: sessionmaker[Session]) -> Iterator[Session]:
     finally:
         session.rollback()
         session.close()
+
+
+# Uploaded test files stay inside the project (git-ignored), one folder per test.
+TEST_UPLOADS_DIR = os.path.join(BACKEND_DIR, ".test-uploads")
+
+
+@pytest.fixture(autouse=True)
+def upload_dir(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    path = Path(TEST_UPLOADS_DIR) / uuid.uuid4().hex
+    path.mkdir(parents=True)
+    monkeypatch.setattr(get_settings(), "upload_dir", str(path))
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
 
 
 @pytest.fixture

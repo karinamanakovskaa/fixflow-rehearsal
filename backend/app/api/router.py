@@ -7,8 +7,11 @@ from app.api import (
     assets,
     auth,
     estimates,
+    events,
+    files,
     health,
     inventory,
+    notifications,
     properties,
     requests,
     scheduling,
@@ -24,3 +27,6 @@ api_router.include_router(requests.router)
 api_router.include_router(scheduling.router)
 api_router.include_router(estimates.router)
 api_router.include_router(inventory.router)
+api_router.include_router(files.router)
+api_router.include_router(notifications.router)
+api_router.include_router(events.router)

@@ -282,6 +282,48 @@ Notes and material write-offs **require** `client_command_id` in the body (API-0
 reschedule and estimate approve/reject accept an optional `Idempotency-Key` header. Keys are
 per user: another user cannot replay or read someone else's response.
 
+## Files, notifications, live updates (phase 5b)
+
+### Organization in the URL for two GET endpoints
+Browsers cannot add the `X-Org-Id` header to an `EventSource` connection or an `<img src>`
+request. `GET /events/stream` and `GET /files/{id}/content` therefore also accept `?org_id=`.
+A separate dependency (`get_org_context_header_or_query`) passes that value to the unchanged
+`get_org_context`, so the session and membership checks are identical. Both endpoints are
+read-only, so the custom header is not needed as a CSRF guard there. All other endpoints still
+require the header. (Decided with the author, 2026-11-13.)
+
+### Three kinds of images
+- `REQUEST`: the customer's photos of the problem; at most 3 per request (REQ-01). They are
+  uploaded after `POST /requests` (multipart), so creating the request stays a JSON call.
+- `EVIDENCE`: the assigned technician's photos of the work, while IN_PROGRESS/BLOCKED.
+- `NOTE`: attachments of a note. Notes are immutable, so the client uploads first and then
+  creates the note with `attachment_ids`; the note and the link are written in one
+  transaction. An unclaimed upload is visible only to its uploader (at most 3 pending per user
+  and request).
+
+### Which photo allows completion (LIFE-05)
+At least one image uploaded by the **assigned technician** after the **current assignment** was
+created: an `EVIDENCE` photo or an attachment of one of their notes. Customer photos and photos
+from a previous visit (before a rework) do not count. (Decided with the author, 2026-11-13.)
+
+### Image checks
+The format is detected by Pillow from the bytes (only the JPEG, PNG and WebP decoders are
+enabled), the pixel size is checked before decoding (≤ 10 000 px per side, ≤ 40 megapixels),
+then the image is fully decoded. The stored content type is Pillow's format. The original
+bytes are stored unchanged (no re-encoding), so EXIF metadata is kept (see KNOWN_LIMITATIONS).
+
+### Who is notified
+See the table in `docs/API.md`. Rules: recipients must be active members of the org; the actor
+is never notified about their own change; low stock notifies admins only when a write-off
+crosses the threshold (a restock above it re-arms the notification). Customers are told about
+visit times and estimates waiting for them; staff about declines, decisions, completions and
+rework.
+
+### Live updates are hints
+SSE events carry ids and a type, not the data. Clients refetch through the normal endpoints, so
+an event can never show data the caller may not read, and a missed event is repaired by the
+refetch after `ready` / `resync`.
+
 ## Android app (phase 1b)
 
 ### API address: build-time default, editable in the app

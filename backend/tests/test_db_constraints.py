@@ -261,6 +261,7 @@ def test_evidence_file_client_command_id_unique(db: Session, world: World) -> No
         return EvidenceFile(
             organization_id=world.org_a.id,
             request_id=req.id,
+            kind="EVIDENCE",
             uploaded_by_user_id=world.technician_a.id,
             storage_name=name,
             content_type="image/jpeg",

@@ -25,7 +25,7 @@ from app.models import InventoryItem, InventoryRestock, MaterialUsage, User
 from app.models.enums import RequestStatus, Role
 from app.schemas import inventory as s
 from app.schemas.common import Page, PageParams
-from app.services import idempotency
+from app.services import events, idempotency, notifications
 from app.services.audit import safe_snapshot
 from app.services.common import audit, count_and_page, escape_like, get_in_org
 from app.services.request_access import (
@@ -361,6 +361,10 @@ def use_material(
                 "on_hand": on_hand_after,
             },
         )
+        # INV-06: tell the admins once, when this write-off crosses the reorder threshold.
+        if on_hand_after + body.quantity > item.reorder_threshold >= on_hand_after:
+            notifications.low_stock(db, ctx, item, on_hand_after)
+        events.request_changed(db, req, "material.used")
         return _usage_out(usage, item, ctx.user.full_name, on_hand_after)
 
     return idempotency.run(

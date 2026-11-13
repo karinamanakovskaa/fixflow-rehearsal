@@ -2,7 +2,7 @@
 
 Sources: status history (creation is its first row, the completion note is part of the
 COMPLETED row), triage audit events, notes, assignments, estimate versions and material
-usage. Evidence files and feedback join here in phases 5b-6.
+usage, uploaded files. Feedback joins here in phase 6.
 A customer does not see internal notes, internal triage events or estimate drafts (COMM-01).
 """
 
@@ -30,6 +30,7 @@ from app.models import (
 )
 from app.models.enums import EstimateStatus, NoteVisibility, Role
 from app.schemas.requests import TimelineEntry
+from app.services import files
 
 TRIAGE_ACTIONS = ("request.triage_updated", "request.duplicate_marked")
 
@@ -133,6 +134,7 @@ def build_timeline(db: Session, ctx: OrgContext, req: ServiceRequest) -> list[Ti
 
     raw.extend(_estimate_entries(db, ctx, req, is_customer=is_customer))
     raw.extend(_material_entries(db, ctx, req))
+    raw.extend(_file_entries(db, ctx, req))
 
     names = _names(db, {actor for _, _, actor, _, _ in raw if actor is not None})
     raw.sort(key=lambda item: item[0])
@@ -149,6 +151,31 @@ def build_timeline(db: Session, ctx: OrgContext, req: ServiceRequest) -> list[Ti
 
 
 Raw = tuple[datetime, str, uuid.UUID | None, str, dict[str, Any]]
+
+_FILE_SUMMARY = {
+    "REQUEST": "Photo of the problem added",
+    "EVIDENCE": "Photo of the work added",
+    "NOTE": "Attachment added",
+}
+
+
+def _file_entries(db: Session, ctx: OrgContext, req: ServiceRequest) -> list[Raw]:
+    """Uploaded images the caller may see (same rule as the files endpoint)."""
+    return [
+        (
+            f.created_at,
+            "FILE_ADDED",
+            f.uploaded_by_user_id,
+            _FILE_SUMMARY.get(f.kind.value, "File added"),
+            {
+                "file_id": str(f.id),
+                "kind": f.kind.value,
+                "note_id": str(f.note_id) if f.note_id else None,
+                "content_url": f.content_url,
+            },
+        )
+        for f in files.list_request_files(db, ctx, req)
+    ]
 
 
 def _estimate_entries(

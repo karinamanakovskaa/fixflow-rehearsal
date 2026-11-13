@@ -81,3 +81,11 @@ class PlanFrequency(StrEnum):
 class NoteVisibility(StrEnum):
     PUBLIC = "PUBLIC"
     INTERNAL = "INTERNAL"
+
+
+class FileKind(StrEnum):
+    """Why an image was uploaded (COMM-05, REQ-01, LIFE-05)."""
+
+    REQUEST = "REQUEST"  # customer's photo of the problem, at most 3 per request
+    EVIDENCE = "EVIDENCE"  # technician's photo of the work (needed to complete, LIFE-05)
+    NOTE = "NOTE"  # attachment of a work note (COMM-02)

@@ -55,3 +55,6 @@ Thumbs.db
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Backend test uploads
+backend/.test-uploads/

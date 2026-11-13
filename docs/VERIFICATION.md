@@ -397,3 +397,95 @@ complete, short note: 422 COMPLETION_NOTE_REQUIRED {'min_length': 20}
 complete: 200 {'status': 'COMPLETED'}
 customer timeline: ['CREATED', 'STATUS_CHANGED', 'STATUS_CHANGED', 'ASSIGNED', 'ESTIMATE_SENT', 'STATUS_CHANGED', 'ESTIMATE_APPROVED', 'STATUS_CHANGED', 'MATERIAL_USED', 'NOTE', 'STATUS_CHANGED']
 ```
+
+## Phase 5b — files, notifications, live updates (2026-11-13)
+
+### Automated
+
+```console
+$ cd backend && uv run ruff check . && uv run ruff format --check . && uv run ty check . && uv run pytest -q
+All checks passed!
+112 files already formatted
+All checks passed!
+737 passed, 1 warning in 206.15s (0:03:26)
+```
+
+Test uploads go to `backend/.test-uploads/<random>/` (git-ignored, removed after each test).
+
+New tests:
+
+- `tests/test_files_api.py` — a PNG is stored as `<org_id>/<uuid>.png` and served back byte for
+  byte with `nosniff`; JPEG and WebP accepted; a text file renamed to `.jpg`, a GIF, a truncated
+  JPEG and an empty file → 422 `INVALID_IMAGE` with no row and no file; the content type comes
+  from the bytes (PNG named `.jpg` → `image/png`); 10 MiB + 1 byte → 413 `FILE_TOO_LARGE`, a much
+  bigger body → 413 `PAYLOAD_TOO_LARGE`; a 12000×12000 PNG (a few KB) → 422 `IMAGE_TOO_LARGE`
+  before decoding; side limit; `../../etc/passwd.png` is kept only as display text; 4th request
+  photo → 409 `TOO_MANY_PHOTOS`; 4 parallel uploads with 2 stored → exactly one 201; only the
+  customer adds request photos, only the assigned technician adds work photos while working;
+  files of another org (both directions), of another customer, for an unassigned technician →
+  404, no session → 401; `?org_id=` works, a header/query mismatch → 400; missing bytes on disk
+  → 404; internal-note attachments hidden from the customer (content, details, timeline), public
+  ones visible; attachments cannot be reused or borrowed; file rows cannot be updated or deleted
+  in SQL; idempotent upload (same id + same bytes → same file, one copy on disk; other bytes →
+  409); a transaction failing after the write leaves neither a row nor a file.
+- `tests/test_completion_photo.py` — completion without a photo → 422
+  `COMPLETION_PHOTO_REQUIRED` (`photo_required` is offered); a customer photo does not count; an
+  unclaimed upload does not count, the same file attached to the technician's note does; after a
+  rework the photo of the first visit does not count.
+- `tests/test_notifications_api.py` — recipients of assign, decline, unassign, reschedule to
+  another technician, estimate sent/rejected, completion, rework, low stock (once per crossing,
+  admins only); the actor is not notified; a failed assign (overlap 409) creates no
+  notification; someone else's notification (same org and another org) → 404; repeated
+  mark-read → 200 with the same `read_at`; read-all.
+- `tests/test_events.py` — stream without or with an invalid session → 401, foreign org → 404;
+  two `EventBroker`s (= two workers) both receive an event committed from a third connection,
+  and none receive a rolled-back one; other orgs' streams get nothing; a **real uvicorn server**
+  on a free port: an assignment made through the API reaches the dispatcher and the technician
+  (`request.changed` + `notification.created`) but not another customer of the org; logging out
+  ends an open stream with `session_ended`.
+- `tests/test_openapi_and_limits.py` — `/openapi.json` declares `bearerAuth` + `cookieAuth`,
+  login and health have `security: []`; oversized JSON body and oversized chunked body → 413.
+- Changed existing tests: tests that complete a request through the API now upload a work photo
+  first (`env.work_photo`, the new LIFE-05 precondition) — `test_asset_page_shows_open_work_…`,
+  `test_every_offered_action_is_accepted_by_the_server` (uploads when `photo_required` is
+  offered), `test_completed_and_canceled_visits_are_kept`,
+  `test_every_allowed_transition_succeeds_and_is_recorded`, `test_assignment_follows_the_work`,
+  `test_completion_needs_a_final_note_of_20_characters`; `test_evidence_file_client_command_id_unique`
+  sets the new required `kind` column. No assertion was removed or relaxed.
+
+Mutation check: with `visible_to()` in `services/events.py` returning `True` for everyone,
+`test_stream_delivers_changes_to_the_right_people` fails (another customer receives the
+events); after restoring it the test passes.
+
+### Migration
+
+On the test database: `alembic check` → "No new upgrade operations detected";
+`downgrade 0005_phase5a_estimates_notes` → `upgrade head` → `0006_phase5b_files_notifications (head)`.
+The rebuilt backend container reports `0006_phase5b_files_notifications (head)`.
+
+### Manual check on the compose stack (demo users)
+
+A curl script as `customer.a@demo.fixflow.local` (`client: mobile` token), after
+`docker compose up --build -d backend` and `python -m app.cli seed`:
+
+```console
+fake.jpg -> 422
+file=492bd1f5-7954-490e-b3c2-a51faf056723
+content (header) -> 200 image/png
+content (?org_id) -> 200
+bytes identical
+--- restarting backend
+after restart content -> 200
+stream without auth -> 401
+note -> 201
+--- stream:
+event: ready
+event: note.created
+```
+
+Then `docker compose up --build --force-recreate -d backend` → the same file still
+`200 image/png` (volume `uploads`). With a stream open, `docker compose stop backend` took 4 s.
+
+Swagger: open <http://localhost:8000/docs>, **Authorize** → `bearerAuth` → paste the `token` from
+`POST /api/v1/auth/login` with `"client": "mobile"`; protected endpoints then work from the page
+(plus the `X-Org-Id` parameter).

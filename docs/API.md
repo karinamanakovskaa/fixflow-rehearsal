@@ -5,9 +5,13 @@ REST under `/api/v1`. Interactive OpenAPI: <http://localhost:8000/docs>.
 ## Conventions
 
 - **Authentication.** Web: `httpOnly` cookie `fixflow_session` set by `POST /auth/login`.
-  Mobile and scripts: `Authorization: Bearer <token>`.
+  Mobile and scripts: `Authorization: Bearer <token>`. In `/docs` press **Authorize** and paste
+  the token (from `POST /auth/login` with `"client": "mobile"`) into `bearerAuth`.
 - **Organization.** Every org-scoped endpoint requires `X-Org-Id: <organization uuid>`. The
-  server checks an active membership in that org on every request.
+  server checks an active membership in that org on every request. Two read-only GET endpoints
+  that browsers open without custom headers also accept `?org_id=`: `/events/stream` and
+  `/files/{id}/content` (the same membership check; header and query must not disagree →
+  `400 ORG_MISMATCH`).
 - **Errors.** Always
   `{"error": {"code": "...", "message": "...", "details": {...}, "request_id": "..."}}`.
   Every response carries `X-Request-ID`.
@@ -19,6 +23,7 @@ REST under `/api/v1`. Interactive OpenAPI: <http://localhost:8000/docs>.
   | 403 | same org, role not allowed; foreign browser origin | `FORBIDDEN_ROLE`, `ORIGIN_NOT_ALLOWED` |
   | 404 | not found **or belongs to another org** | `ORG_NOT_FOUND`, `NOT_FOUND`, `SKILL_NOT_FOUND` |
   | 409 | conflict with existing data | `LAST_ADMIN`, `HOLIDAY_EXISTS`, `MEMBERSHIP_EXISTS`, `CONSTRAINT_VIOLATION` |
+  | 413 | body or file too large | `PAYLOAD_TOO_LARGE`, `FILE_TOO_LARGE` |
   | 422 | validation failed | `VALIDATION_ERROR`, `PASSWORD_REQUIRED` |
   | 429 | too many failed logins | `RATE_LIMITED` |
 
@@ -193,6 +198,7 @@ the protection survives restarts and works across API workers:
 | `POST /requests/{id}/materials` | body `client_command_id` (UUID, **required**) |
 | `POST /requests/{id}/assignment`, `.../assignment/reschedule` | header `Idempotency-Key` (optional, 8–128 chars `[A-Za-z0-9_.:-]`) |
 | `POST /estimates/{id}/approve`, `/reject` | header `Idempotency-Key` (optional) |
+| `POST /requests/{id}/files` | form field `client_command_id` (UUID, **required**); the payload hash includes the file's SHA-256 |
 
 Ids are scoped per organization, user and command type. PM generation (phase 6) uses a database
 unique constraint instead.
@@ -256,6 +262,116 @@ POST /requests/$RID/materials {"item_id":"$ITEM","quantity":1,"client_command_id
 POST /requests/$RID/materials {"item_id":"$ITEM","quantity":1,"client_command_id":"$CMD"}
 409 {"error":{"code":"IDEMPOTENCY_KEY_REUSED","details":{"scope":"material.use"},...}}
 ```
+
+## Files (phase 5b)
+
+Images only: JPEG, PNG or WebP, at most 10 MiB and 10 000 px per side / 40 megapixels. The
+server opens every upload with Pillow (only these three decoders) and fully decodes it; the
+stored content type is the format Pillow found, never the file name or the client's
+`Content-Type`. Files are written to the `uploads` volume as `<org_id>/<uuid>.<ext>` and are
+served only through the endpoint below.
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| POST | `/requests/{id}/files` | see `kind` | multipart: `file`, `kind`, `client_command_id` (UUID, **required**) → `201` file. Not an image / broken → `422 INVALID_IMAGE`; too many pixels → `422 IMAGE_TOO_LARGE`; over 10 MiB → `413 FILE_TOO_LARGE`; body far over the limit → `413 PAYLOAD_TOO_LARGE` |
+| GET | `/requests/{id}/files` | anyone who sees the request | files the caller may see, oldest first |
+| GET | `/files/{id}/content` | anyone who may see the file | the bytes, `X-Content-Type-Options: nosniff`, `Cache-Control: private`. Org via `X-Org-Id` **or** `?org_id=` (for `<img src>`). Another org / other customer / unassigned technician / internal note for a customer → `404 FILE_NOT_FOUND` |
+
+`kind`:
+
+- `REQUEST` — the customer's photo of the problem (REQ-01); only the request's customer, at most
+  **3** per request → `409 TOO_MANY_PHOTOS`; not on CLOSED/CANCELED (`409 REQUEST_FINAL`);
+- `EVIDENCE` — the assigned technician's photo of the work, only while IN_PROGRESS/BLOCKED
+  (`409 REQUEST_NOT_IN_PROGRESS`, others `403 NOT_ASSIGNED_TECHNICIAN`);
+- `NOTE` — an attachment for a note: upload first, then send its id in `attachment_ids`
+  (max 3) of `POST /requests/{id}/notes`. Until a note claims it, only the uploader sees it;
+  afterwards it is visible like the note (customers never see attachments of INTERNAL notes).
+  Someone else's / another request's file → `404 ATTACHMENT_NOT_FOUND`, already attached →
+  `409 ATTACHMENT_ALREADY_USED`.
+
+Request details have `attachments` (visible files), notes have `attachments`, the timeline has
+`FILE_ADDED` entries. Completing a request (`IN_PROGRESS → COMPLETED`) needs at least one
+`EVIDENCE` photo, or an attachment of the technician's note, uploaded by the assigned technician
+during the current visit → else `422 COMPLETION_PHOTO_REQUIRED` (LIFE-05).
+
+```console
+curl -H "Authorization: Bearer $T" -H "X-Org-Id: $ORG" \
+     -F "file=@fake.jpg;type=image/jpeg" -F kind=REQUEST -F client_command_id=$(uuidgen) \
+     $API/requests/$RID/files                       # a text file renamed to .jpg
+422 {"error":{"code":"INVALID_IMAGE","message":"The file is not a valid JPEG, PNG or WebP image",...}}
+curl ... -F "file=@leak.png;type=image/png" -F kind=REQUEST -F client_command_id=$CMD ...
+201 {"id":"$FILE","kind":"REQUEST","content_type":"image/png","width":64,"height":48,
+     "content_url":"/api/v1/files/$FILE/content",...}
+curl ... (same $CMD and the same file again)        → 201, the same id, no second copy
+curl ... (4th REQUEST photo)
+409 {"error":{"code":"TOO_MANY_PHOTOS","details":{"max":3},...}}
+curl -H "Authorization: Bearer $T" "$API/files/$FILE/content?org_id=$ORG"   → 200 image/png
+```
+
+## Notifications (phase 5b)
+
+Stored per recipient **and** org, created in the same transaction as the change.
+
+| Event | Recipients | `type` |
+|---|---|---|
+| technician assigned | the technician; the customer | `assignment.created`; `visit.scheduled` |
+| visit rescheduled | the new technician (and the previous one if replaced); the customer | `assignment.rescheduled` (`assignment.unassigned`); `visit.rescheduled` |
+| dispatcher unassigns | the technician | `assignment.unassigned` |
+| technician declines | dispatchers and admins | `assignment.declined` (payload `reason`) |
+| estimate sent | the customer | `estimate.awaiting_approval` |
+| estimate approved / rejected | dispatchers, admins, the assigned technician | `estimate.approved` / `estimate.rejected` |
+| work completed | the customer, dispatchers, admins | `request.completed` |
+| rework requested | dispatchers and admins | `request.reopened` |
+| a write-off drops stock to/below the reorder threshold | admins (once per crossing) | `inventory.low_stock` |
+
+Whoever made the change is not notified about it. SLA overdue notifications come in phase 6.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/notifications` | own notifications in this org, newest first; `unread=true`; paginated; `unread_count` |
+| POST | `/notifications/{id}/read` | idempotent: the first call sets `read_at`, repeats return the same `read_at`; someone else's (same or other org) → `404 NOTIFICATION_NOT_FOUND` |
+| POST | `/notifications/read-all` | `{"marked_read": n, "unread_count": 0}` |
+
+## Live updates (phase 5b)
+
+`GET /events/stream` — Server-Sent Events for the selected org. Authentication as everywhere
+(cookie or Bearer); the org via `X-Org-Id` or `?org_id=` (browsers' `EventSource` cannot send
+headers). No/invalid session → `401`, not a member → `404`.
+
+| Event | Who receives it | Client action |
+|---|---|---|
+| `ready` | the caller, first | (re)fetch the screen's data |
+| `request.changed` `{request_id, data: {action, status}}` | staff of the org, the request's customer and assigned technician | refetch that request / list |
+| `note.created`, `file.added` | same as the request (internal notes: not the customer) | refetch notes / files |
+| `notification.created` `{data: {notification_id, type}}` | only the recipient | refetch notifications |
+| `resync` | everyone on the stream | events may have been missed: refetch everything |
+| `session_ended` | the caller | the session was revoked/expired; sign in again |
+
+The server sends `retry: 3000` and a comment every 15 s (`SSE_HEARTBEAT_SECONDS`); at each
+heartbeat it re-checks the session and membership. Events are hints, not data: clients always
+refetch through the normal endpoints, also after a reconnect.
+
+Across API workers: a change runs `pg_notify('fixflow_events', …)` inside its transaction, so
+PostgreSQL sends the event only after `COMMIT`. Every worker LISTENs on its own connection and
+forwards events to its open streams.
+
+```console
+curl -N -H "Authorization: Bearer $T" "$API/events/stream?org_id=$ORG"
+retry: 3000
+
+event: ready
+data: {"org_id":"…","user_id":"…"}
+
+event: note.created
+id: 6f0c…
+data: {"id":"6f0c…","type":"note.created","request_id":"…","data":{"note_id":"…","visibility":"PUBLIC"},"at":"2026-11-13T12:20:05+00:00"}
+```
+
+## Limits (SEC-04)
+
+Request bodies: 1 MiB for JSON, 10.25 MiB for multipart uploads (`413 PAYLOAD_TOO_LARGE`, also
+for chunked bodies without `Content-Length`); one file ≤ 10 MiB; ≤ 3 request photos; ≤ 3
+attachments per note; page size ≤ 100.
 
 ## Health
 

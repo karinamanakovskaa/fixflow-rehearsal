@@ -460,7 +460,9 @@ def reschedule(
             before,
             {**_snapshot(assignment), "reason": body.reason},
         )
-        notifications.assignment_event(db, ctx, "assignment.rescheduled", req, assignment)
+        notifications.assignment_event(
+            db, ctx, "assignment.rescheduled", req, assignment, previous=old
+        )
         db.flush()
         return request_detail(db, ctx, req)
 
