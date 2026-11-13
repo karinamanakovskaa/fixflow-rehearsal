@@ -1,4 +1,6 @@
-"""Deterministic, idempotent seed (SEED-03, SEED-04 for phase 2 data)."""
+"""Deterministic, idempotent seed (SEED-03, SEED-04 for phase 2 and 4 data)."""
+
+from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -11,7 +13,9 @@ from app.models import (
     OrganizationMembership,
     OrgWorkingHours,
     ServiceCategory,
+    TechnicianAvailability,
     TechnicianProfile,
+    TechnicianTimeOff,
     User,
 )
 from tests.factories import headers, login_token
@@ -23,6 +27,8 @@ COUNTED = (
     OrgWorkingHours,
     ServiceCategory,
     TechnicianProfile,
+    TechnicianAvailability,
+    TechnicianTimeOff,
 )
 
 
@@ -73,3 +79,23 @@ def test_seeded_user_can_log_in(client: TestClient, db: Session) -> None:
     org_id = me["memberships"][0]["organization_id"]
     hours = client.get("/api/v1/admin/working-hours", headers=headers(token, org_id)).json()
     assert len(hours["intervals"]) == len(seed_data.WORKING_HOURS)
+
+
+def test_seed_gives_technicians_availability_and_time_off(db: Session) -> None:
+    """SCHED-01 demo data: working hours by default, listed exceptions, inclusive dates."""
+    run_seed(db)
+    run_seed(db)
+    techs = db.scalars(select(TechnicianProfile)).all()
+    assert len(techs) == sum(1 for m in seed_data.MEMBERSHIPS if m[2] == "TECHNICIAN")
+    part_timer = seed_uuid("technician", "alatoo:tech_a3")
+    for tech in techs:
+        rows = db.scalars(
+            select(TechnicianAvailability).where(TechnicianAvailability.technician_id == tech.id)
+        ).all()
+        expected = 4 if tech.id == part_timer else len(seed_data.WORKING_HOURS)
+        assert len(rows) == expected, tech.id
+    [vacation] = db.scalars(select(TechnicianTimeOff)).all()
+    assert vacation.technician_id == seed_uuid("technician", "alatoo:tech_a2")
+    # 2026-11-17 .. 2026-11-19 inclusive, Asia/Bishkek (UTC+6).
+    assert vacation.start_at == datetime(2026, 11, 16, 18, tzinfo=UTC)
+    assert vacation.end_at == datetime(2026, 11, 19, 18, tzinfo=UTC)

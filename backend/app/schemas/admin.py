@@ -150,6 +150,8 @@ class TechnicianOut(BaseModel):
     notes: str
     is_active: bool
     skill_ids: list[uuid.UUID]
+    # Weekly availability in the org timezone (SCHED-01); no intervals = never available.
+    availability: list[WorkingInterval] = Field(default_factory=list)
 
 
 class TechnicianPatch(BaseModel):

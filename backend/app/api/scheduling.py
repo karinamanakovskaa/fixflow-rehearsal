@@ -1,0 +1,75 @@
+"""Assignments, candidates and technician schedules (SCHED-01..07, LIFE-02/03).
+
+Unassign (dispatcher) and decline (technician) are transitions to TRIAGED:
+`POST /requests/{id}/transitions {"to_status": "TRIAGED"}`.
+"""
+
+import uuid
+from datetime import date
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import AwareDatetime
+
+from app.api.deps import DbSession, ScheduleCtx, StaffCtx
+from app.schemas import scheduling as s
+from app.schemas.common import Page, PageParams, page_params
+from app.schemas.requests import RequestDetail
+from app.services import requests as request_svc
+from app.services import scheduling as svc
+
+router = APIRouter(tags=["scheduling"])
+Paging = Annotated[PageParams, Depends(page_params)]
+
+
+@router.get("/requests/{request_id}/candidates", response_model=Page[s.CandidateOut])
+def list_candidates(
+    request_id: uuid.UUID,
+    ctx: StaffCtx,
+    db: DbSession,
+    page: Paging,
+    start_at: AwareDatetime | None = None,
+    end_at: AwareDatetime | None = None,
+    eligible_only: bool = False,
+) -> Page[s.CandidateOut]:
+    """Technicians with skills, availability, load and rejection reasons (SCHED-05).
+    Without `start_at`/`end_at` only skills and activity are checked."""
+    return svc.candidates(
+        db,
+        ctx,
+        request_id,
+        page,
+        start_at=start_at,
+        end_at=end_at,
+        eligible_only=eligible_only,
+    )
+
+
+@router.post("/requests/{request_id}/assignment", response_model=RequestDetail, status_code=201)
+def assign(request_id: uuid.UUID, body: s.AssignIn, ctx: StaffCtx, db: DbSession) -> RequestDetail:
+    """Assign a technician: TRIAGED -> SCHEDULED. Refused slot -> 422 (bad time) or
+    409 (`ASSIGNMENT_REJECTED` with reasons, `ASSIGNMENT_CONFLICT` on overlap)."""
+    req = svc.assign(db, ctx, request_id, body)
+    return request_svc.request_detail(db, ctx, req)
+
+
+@router.post("/requests/{request_id}/assignment/reschedule", response_model=RequestDetail)
+def reschedule(
+    request_id: uuid.UUID, body: s.RescheduleIn, ctx: StaffCtx, db: DbSession
+) -> RequestDetail:
+    """Move a visit that has not started to another time and/or technician."""
+    req = svc.reschedule(db, ctx, request_id, body)
+    return request_svc.request_detail(db, ctx, req)
+
+
+@router.get("/schedule", response_model=s.ScheduleOut)
+def get_schedule(
+    ctx: ScheduleCtx,
+    db: DbSession,
+    day: Annotated[date, Query(alias="date", description="Local date in the org timezone")],
+    view: Literal["day", "week"] = "day",
+    technician_id: uuid.UUID | None = None,
+    include_ended: bool = False,
+) -> s.ScheduleOut:
+    """Day or week timeline per technician (SCHED-07). A technician sees only themselves."""
+    return svc.schedule(db, ctx, day, view, technician_id, include_ended=include_ended)

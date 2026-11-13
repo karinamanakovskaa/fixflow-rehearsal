@@ -102,7 +102,7 @@ re-reads the current status and is refused if its move is no longer legal.
 ### TRIAGED → SCHEDULED only through an assignment
 A dispatcher cannot set `SCHEDULED` with the generic transition endpoint
 (`409 USE_ASSIGNMENT_ENDPOINT`): scheduling needs a valid slot and technician (LIFE-02), so the
-assignment endpoint (phase 4) creates the assignment and changes the status in one transaction.
+assignment endpoint (`POST /requests/{id}/assignment`, phase 4) creates the assignment and changes the status in one transaction.
 
 ### Decline and unassign keep the assignment row
 `SCHEDULED/ACCEPTED → TRIAGED` marks the active assignment `DECLINED` (by the technician) or
@@ -141,6 +141,57 @@ internal triage events or internal notes.
 ### Request search by id
 `q` matches the full request UUID or its first characters (at least 4 hex characters), the title,
 the property name and the address. LIKE wildcards in `q` are treated literally.
+
+## Technicians and assignments (phase 4)
+
+### Reschedule = unassign + assign in one transaction
+Changing the time and/or technician of a visit that has not started (`SCHEDULED` or `ACCEPTED`)
+runs in one transaction: the old assignment becomes `UNASSIGNED` (its row stays with the reason),
+the request goes `→ TRIAGED → SCHEDULED` through the same transition service as every other
+move, and a new assignment is inserted. The transition table is not changed (there is no
+`ACCEPTED → SCHEDULED`), the history shows both steps, and the (possibly new) technician has to
+accept again. If the new slot is refused, nothing changes: the old visit stays as it was.
+
+### Reschedule does not reset the SLA
+A reschedule passes through `TRIAGED`, but this must not reset or restart the SLA clock: the
+SLA belongs to the request, not to a visit. Implemented with the SLA in phase 6; phase 4 only
+records the decision.
+
+### Time off may overlap an existing visit
+An admin may add time off over a visit that is already scheduled (sickness does not ask for
+permission), and may disable a technician who still has visits. Nothing is moved automatically:
+`GET /schedule` flags such visits with `conflicts` (`TIME_OFF`, `TECHNICIAN_INACTIVE`,
+`OUTSIDE_AVAILABILITY` after availability was edited) so the dispatcher reschedules them. New
+assignments are always checked against time off, availability and activity.
+
+### A visit must fit into one availability interval
+Weekly availability is stored as local wall-clock intervals in the org timezone (like working
+hours). A visit is accepted only if it lies completely inside ONE interval of its local weekday;
+a visit across a lunch break or across local midnight is refused (`OUTSIDE_AVAILABILITY`). A
+technician without availability rows is never available. The seed gives every technician the
+org working hours unless `TECHNICIAN_AVAILABILITY` lists an exception.
+
+### Time off dates in the seed are inclusive
+`TECHNICIAN_TIME_OFF` uses calendar dates; `2026-11-17 .. 2026-11-19` becomes
+`[local midnight of Nov 17, local midnight of Nov 20)` converted to UTC. Through the API, time
+off is a UTC interval `[start_at, end_at)` with an explicit offset.
+
+### Which technicians cannot get new jobs
+A technician is "disabled" for scheduling (ROLE-05) when the technician profile is inactive, the
+membership is inactive or the global account is disabled. Their existing history stays.
+
+### One rule set for candidates and assignment
+The candidate list and the assignment command call the same `evaluate()` in
+`services/scheduling.py`, so the list never offers a technician the server would refuse, and the
+rejection codes in both places are identical. Bad input time (`END_BEFORE_START`,
+`DURATION_TOO_SHORT`, `START_IN_PAST`) → `422`; a technician who cannot take a valid slot →
+`409` (`ASSIGNMENT_CONFLICT` when the only reason is an overlapping visit, otherwise
+`ASSIGNMENT_REJECTED` with every reason listed).
+
+### Who sees schedules
+Dispatchers and admins see the day/week schedule of every technician; a technician sees only
+their own (another technician's id → `404`); customers get `403`. Visits that ended without work
+(declined, unassigned, canceled) are hidden unless `include_ended=true`.
 
 ## Android app (phase 1b)
 

@@ -22,16 +22,20 @@ from app.models import (
     OrgWorkingHours,
     ServiceCategory,
     Skill,
+    TechnicianAvailability,
     TechnicianProfile,
     TechnicianSkill,
+    TechnicianTimeOff,
     User,
 )
 from app.models.enums import Role
 from app.schemas import admin as s
+from app.schemas import scheduling as sched
 from app.schemas.common import Page, PageParams
 from app.services.audit import safe_snapshot
 from app.services.auth import normalize_email, revoke_all_sessions
 from app.services.common import audit, commit_or_conflict, get_in_org
+from app.services.scheduling import time_off_out
 
 ORG_FIELDS = ("name", "slug", "timezone", "currency")
 MEMBER_FIELDS = ("user_id", "role", "is_active")
@@ -536,6 +540,15 @@ def _tech_skill_ids(db: Session, tech_id: uuid.UUID) -> list[uuid.UUID]:
     )
 
 
+def _tech_availability(db: Session, tech_id: uuid.UUID) -> list[s.WorkingInterval]:
+    rows = db.scalars(
+        select(TechnicianAvailability)
+        .where(TechnicianAvailability.technician_id == tech_id)
+        .order_by(TechnicianAvailability.weekday, TechnicianAvailability.start_time)
+    )
+    return [s.WorkingInterval.model_validate(r) for r in rows]
+
+
 def _technicians_query(ctx: OrgContext):
     return (
         select(TechnicianProfile, OrganizationMembership, User)
@@ -557,6 +570,7 @@ def _tech_out(
         notes=t.notes,
         is_active=t.is_active,
         skill_ids=_tech_skill_ids(db, t.id),
+        availability=_tech_availability(db, t.id),
     )
 
 
@@ -618,3 +632,119 @@ def set_technician_skills(
     )
     db.commit()
     return _get_technician(db, ctx, tech.id)
+
+
+# --- technician availability and time off (SCHED-01) ------------------------------------
+# The technician row is locked FOR UPDATE: an assignment being created for the same
+# technician holds FOR SHARE, so the two never interleave (see services/scheduling.py).
+
+
+def replace_technician_availability(
+    db: Session, ctx: OrgContext, tech_id: uuid.UUID, body: s.WorkingHours
+) -> s.TechnicianOut:
+    """Replace the weekly availability. Existing visits are kept; a visit that no longer
+    fits is shown as a conflict in the schedule."""
+    tech = _get_in_org(db, TechnicianProfile, tech_id, ctx, lock=True)
+    before = [i.model_dump(mode="json") for i in _tech_availability(db, tech.id)]
+    db.execute(
+        delete(TechnicianAvailability).where(TechnicianAvailability.technician_id == tech.id)
+    )
+    for item in body.intervals:
+        db.add(
+            TechnicianAvailability(
+                organization_id=ctx.org_id,
+                technician_id=tech.id,
+                weekday=item.weekday,
+                start_time=item.start_time,
+                end_time=item.end_time,
+            )
+        )
+    db.flush()
+    _audit(
+        db,
+        ctx,
+        "technician.availability_replaced",
+        "technician",
+        tech.id,
+        {"availability": before},
+        {"availability": [i.model_dump(mode="json") for i in body.intervals]},
+    )
+    db.commit()
+    return _get_technician(db, ctx, tech.id)
+
+
+def list_time_off(
+    db: Session, ctx: OrgContext, tech_id: uuid.UUID, page: PageParams
+) -> Page[sched.TimeOffOut]:
+    tech = _get_in_org(db, TechnicianProfile, tech_id, ctx)
+    base = select(TechnicianTimeOff).where(
+        TechnicianTimeOff.organization_id == ctx.org_id,
+        TechnicianTimeOff.technician_id == tech.id,
+    )
+    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    rows = db.scalars(
+        base.order_by(TechnicianTimeOff.start_at).limit(page.limit).offset(page.offset)
+    )
+    return Page(
+        items=[time_off_out(r) for r in rows],
+        total=total,
+        limit=page.limit,
+        offset=page.offset,
+    )
+
+
+def create_time_off(
+    db: Session, ctx: OrgContext, tech_id: uuid.UUID, body: sched.TimeOffIn
+) -> sched.TimeOffOut:
+    """Allowed even over an existing visit (sickness does not ask for permission); the
+    schedule then flags that visit as a conflict for the dispatcher."""
+    tech = _get_in_org(db, TechnicianProfile, tech_id, ctx, lock=True)
+    row = TechnicianTimeOff(
+        organization_id=ctx.org_id,
+        technician_id=tech.id,
+        start_at=body.start_at,
+        end_at=body.end_at,
+        reason=body.reason,
+    )
+    db.add(row)
+    db.flush()
+    _audit(
+        db,
+        ctx,
+        "technician.time_off_added",
+        "technician",
+        tech.id,
+        None,
+        {
+            "time_off_id": row.id,
+            "start_at": row.start_at.isoformat(),
+            "end_at": row.end_at.isoformat(),
+            "reason": row.reason,
+        },
+    )
+    db.commit()
+    return time_off_out(row)
+
+
+def delete_time_off(
+    db: Session, ctx: OrgContext, tech_id: uuid.UUID, time_off_id: uuid.UUID
+) -> None:
+    tech = _get_in_org(db, TechnicianProfile, tech_id, ctx, lock=True)
+    row = db.scalar(
+        select(TechnicianTimeOff).where(
+            TechnicianTimeOff.id == time_off_id,
+            TechnicianTimeOff.organization_id == ctx.org_id,
+            TechnicianTimeOff.technician_id == tech.id,
+        )
+    )
+    if row is None:
+        raise ApiError(404, "NOT_FOUND", "Time off not found")
+    before = {
+        "time_off_id": row.id,
+        "start_at": row.start_at.isoformat(),
+        "end_at": row.end_at.isoformat(),
+        "reason": row.reason,
+    }
+    db.delete(row)
+    _audit(db, ctx, "technician.time_off_removed", "technician", tech.id, before, None)
+    db.commit()

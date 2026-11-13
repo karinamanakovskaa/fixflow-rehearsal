@@ -262,6 +262,7 @@ class Assignment(OrgScopedMixin, Base):
             name="ex_assignments_no_overlap",
         ),
         Index("ix_assignments_org_start", "organization_id", "start_at"),
+        Index("ix_assignments_technician_start", "technician_id", "start_at"),
         Index("ix_assignments_request_active", "request_id", postgresql_where=text("is_active")),
     )
 

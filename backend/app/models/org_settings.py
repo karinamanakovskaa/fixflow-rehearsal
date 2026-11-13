@@ -8,6 +8,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Index,
     Integer,
     SmallInteger,
     String,
@@ -139,6 +140,7 @@ class TechnicianAvailability(OrgScopedMixin, Base):
         org_fk("technician_id", "technician_profiles"),
         CheckConstraint("weekday BETWEEN 0 AND 6", name="weekday_range"),
         CheckConstraint("end_time > start_time", name="end_after_start"),
+        Index("ix_technician_availability_technician_weekday", "technician_id", "weekday"),
     )
 
 
@@ -156,4 +158,5 @@ class TechnicianTimeOff(OrgScopedMixin, Base):
         org_unique(),
         org_fk("technician_id", "technician_profiles"),
         CheckConstraint("end_at > start_at", name="end_after_start"),
+        Index("ix_technician_time_off_technician_start", "technician_id", "start_at"),
     )

@@ -28,6 +28,7 @@ from app.domain import lifecycle_rules as rules
 from app.models import Assignment, RequestStatusHistory, ServiceRequest
 from app.models.enums import AssignmentStatus, RequestStatus, Role
 from app.schemas.requests import AllowedAction, TransitionIn
+from app.services import notifications
 from app.services.assets import add_asset_history
 from app.services.common import audit, utcnow
 from app.services.request_access import (
@@ -60,12 +61,21 @@ class Actor:
 
 
 def check_transition(
-    actor: Actor, from_status: str, to_status: str, assignment: Assignment | None
+    actor: Actor,
+    from_status: str,
+    to_status: str,
+    assignment: Assignment | None,
+    *,
+    via_assignment: bool = False,
 ) -> ApiError | None:
-    """Why `actor` may not move a visible request from `from_status` to `to_status`, or None."""
-    if to_status == RequestStatus.SCHEDULED:
+    """Why `actor` may not move a visible request from `from_status` to `to_status`, or None.
+
+    `via_assignment=True` only from `services/scheduling.py`, which validates the slot and
+    the technician and creates the assignment in the same transaction.
+    """
+    if to_status == RequestStatus.SCHEDULED and not via_assignment:
         # TRIAGED -> SCHEDULED needs a valid slot and technician: the assignment endpoint
-        # (phase 4) performs it together with creating the assignment.
+        # performs it together with creating the assignment (LIFE-02).
         return ApiError(
             409,
             "USE_ASSIGNMENT_ENDPOINT",
@@ -107,7 +117,7 @@ def check_transition(
     return None
 
 
-def _actor(db: Session, ctx: OrgContext) -> Actor:
+def actor_of(db: Session, ctx: OrgContext) -> Actor:
     return Actor(role=ctx.role, technician_id=technician_profile_id(db, ctx))
 
 
@@ -146,9 +156,9 @@ def _check_extra_conditions(
 def transition(
     db: Session, ctx: OrgContext, request_id: uuid.UUID, body: TransitionIn
 ) -> ServiceRequest:
+    """`POST /requests/{id}/transitions`: lock, check, change, commit."""
     req = get_visible_request(db, ctx, request_id, lock=True)
     from_status = req.status
-    to_status = body.to_status.value
 
     if body.expected_status is not None and body.expected_status.value != from_status:
         raise ApiError(
@@ -159,8 +169,39 @@ def transition(
         )
 
     assignment = active_assignment(db, req, lock=True)
-    actor = _actor(db, ctx)
-    denial = check_transition(actor, from_status, to_status, assignment)
+    apply_transition(db, ctx, req, assignment, body)
+    if assignment is not None and body.to_status is RequestStatus.TRIAGED:
+        # LIFE-03: the technician declined or the dispatcher unassigned the visit.
+        event: notifications.AssignmentEvent = (
+            "assignment.declined" if ctx.role is Role.TECHNICIAN else "assignment.unassigned"
+        )
+        notifications.assignment_event(db, ctx, event, req, assignment)
+    db.commit()
+    return req
+
+
+def apply_transition(
+    db: Session,
+    ctx: OrgContext,
+    req: ServiceRequest,
+    assignment: Assignment | None,
+    body: TransitionIn,
+    *,
+    via_assignment: bool = False,
+) -> None:
+    """Validate and apply one move of a request that the caller has already locked
+    (`get_visible_request(lock=True)`), together with its active assignment.
+
+    Writes status, timestamps, the assignment status, history, audit and asset history.
+    Does NOT commit: the caller commits once, so a multi-step command (reschedule =
+    unassign + assign) is still a single transaction.
+    """
+    from_status = req.status
+    to_status = body.to_status.value
+    actor = actor_of(db, ctx)
+    denial = check_transition(
+        actor, from_status, to_status, assignment, via_assignment=via_assignment
+    )
     if denial is not None:
         raise denial
 
@@ -237,8 +278,6 @@ def transition(
             actor_user_id=ctx.user_id,
             occurred_at=now,
         )
-    db.commit()
-    return req
 
 
 # --- what the current user may do --------------------------------------------------------
@@ -247,7 +286,7 @@ def transition(
 def allowed_actions(
     db: Session, ctx: OrgContext, req: ServiceRequest, assignment: Assignment | None
 ) -> list[AllowedAction]:
-    actor = _actor(db, ctx)
+    actor = actor_of(db, ctx)
     actions: list[AllowedAction] = []
     for target in lifecycle.transitions_from(req.status):
         if check_transition(actor, req.status, target, assignment) is not None:
@@ -258,6 +297,28 @@ def allowed_actions(
                 to_status=RequestStatus(target),
                 reason_required=rules.reason_required(req.status, target, ctx.role.value),
                 note_required=lifecycle.note_required(req.status, target),
+            )
+        )
+    # Assignment commands (phase 4) use the same checks as `services/scheduling.py`.
+    if (
+        check_transition(
+            actor, req.status, RequestStatus.SCHEDULED, assignment, via_assignment=True
+        )
+        is None
+    ):
+        actions.append(AllowedAction(action="assign", to_status=RequestStatus.SCHEDULED))
+    if (
+        ctx.role in STAFF_ROLES
+        and assignment is not None
+        and check_transition(actor, req.status, RequestStatus.TRIAGED, assignment) is None
+    ):
+        actions.append(
+            AllowedAction(
+                action="reschedule",
+                to_status=RequestStatus.SCHEDULED,
+                reason_required=rules.reason_required(
+                    req.status, RequestStatus.TRIAGED, ctx.role.value
+                ),
             )
         )
     if ctx.role in STAFF_ROLES and not lifecycle.is_final(req.status):

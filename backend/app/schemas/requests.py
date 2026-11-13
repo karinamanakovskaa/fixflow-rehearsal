@@ -98,7 +98,9 @@ class RequestListItem(BaseModel):
 class AllowedAction(BaseModel):
     """An action the *current* user may perform now (LIFE-09). The server re-checks."""
 
-    action: Literal["transition", "triage", "mark_duplicate", "add_triage_note"]
+    action: Literal[
+        "transition", "assign", "reschedule", "triage", "mark_duplicate", "add_triage_note"
+    ]
     to_status: RequestStatus | None = None
     reason_required: bool = False
     note_required: bool = False

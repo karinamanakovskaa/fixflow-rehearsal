@@ -2,7 +2,7 @@
 
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from functools import lru_cache
 
 from fastapi.testclient import TestClient
@@ -13,13 +13,17 @@ from app.core.security import hash_password
 from app.models import (
     Asset,
     Assignment,
+    CategoryRequiredSkill,
     Organization,
     OrganizationMembership,
     Property,
     RequestStatusHistory,
     ServiceCategory,
     ServiceRequest,
+    Skill,
+    TechnicianAvailability,
     TechnicianProfile,
+    TechnicianSkill,
     User,
 )
 from app.models.enums import Role
@@ -261,3 +265,58 @@ def make_assignment(
     db.add(assignment)
     db.commit()
     return assignment
+
+
+# --- phase 4: skills, availability, time off ---------------------------------------------
+
+
+def make_skill(db: Session, org: Organization, name: str) -> Skill:
+    skill = Skill(organization_id=org.id, name=name)
+    db.add(skill)
+    db.commit()
+    return skill
+
+
+def require_skills(db: Session, category: ServiceCategory, *skills: Skill) -> None:
+    for skill in skills:
+        db.add(
+            CategoryRequiredSkill(
+                organization_id=category.organization_id,
+                category_id=category.id,
+                skill_id=skill.id,
+            )
+        )
+    db.commit()
+
+
+def give_skills(db: Session, technician: TechnicianProfile, *skills: Skill) -> None:
+    for skill in skills:
+        db.add(
+            TechnicianSkill(
+                organization_id=technician.organization_id,
+                technician_id=technician.id,
+                skill_id=skill.id,
+            )
+        )
+    db.commit()
+
+
+def set_availability(
+    db: Session,
+    technician: TechnicianProfile,
+    intervals: list[tuple[int, str, str]] | None = None,
+) -> None:
+    """Weekly availability; Monday-Friday 09:00-18:00 local time by default."""
+    if intervals is None:
+        intervals = [(d, "09:00", "18:00") for d in range(5)]
+    for weekday, start, end in intervals:
+        db.add(
+            TechnicianAvailability(
+                organization_id=technician.organization_id,
+                technician_id=technician.id,
+                weekday=weekday,
+                start_time=time.fromisoformat(start),
+                end_time=time.fromisoformat(end),
+            )
+        )
+    db.commit()

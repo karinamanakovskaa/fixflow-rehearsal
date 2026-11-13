@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from app.api.deps import AdminCtx, DbSession
 from app.models.enums import Role
 from app.schemas import admin as s
+from app.schemas import scheduling as sched
 from app.schemas.common import Page, PageParams, page_params
 from app.services import org_admin as svc
 
@@ -130,3 +131,36 @@ def put_technician_skills(
     technician_id: uuid.UUID, body: s.TechnicianSkillsIn, ctx: AdminCtx, db: DbSession
 ) -> s.TechnicianOut:
     return svc.set_technician_skills(db, ctx, technician_id, body)
+
+
+@router.put("/technicians/{technician_id}/availability", response_model=s.TechnicianOut)
+def put_technician_availability(
+    technician_id: uuid.UUID, body: s.WorkingHours, ctx: AdminCtx, db: DbSession
+) -> s.TechnicianOut:
+    """Replace the weekly availability (local time of the org, SCHED-01)."""
+    return svc.replace_technician_availability(db, ctx, technician_id, body)
+
+
+@router.get("/technicians/{technician_id}/time-off", response_model=Page[sched.TimeOffOut])
+def list_time_off(
+    technician_id: uuid.UUID, ctx: AdminCtx, db: DbSession, page: Paging
+) -> Page[sched.TimeOffOut]:
+    return svc.list_time_off(db, ctx, technician_id, page)
+
+
+@router.post(
+    "/technicians/{technician_id}/time-off", response_model=sched.TimeOffOut, status_code=201
+)
+def create_time_off(
+    technician_id: uuid.UUID, body: sched.TimeOffIn, ctx: AdminCtx, db: DbSession
+) -> sched.TimeOffOut:
+    """Vacation / sick leave as a UTC interval [start_at, end_at)."""
+    return svc.create_time_off(db, ctx, technician_id, body)
+
+
+@router.delete("/technicians/{technician_id}/time-off/{time_off_id}", status_code=204)
+def delete_time_off(
+    technician_id: uuid.UUID, time_off_id: uuid.UUID, ctx: AdminCtx, db: DbSession
+) -> Response:
+    svc.delete_time_off(db, ctx, technician_id, time_off_id)
+    return Response(status_code=204)

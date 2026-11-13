@@ -1,0 +1,129 @@
+"""Assignments, candidates and schedules (SCHED-01..07, LIFE-02/03)."""
+
+import uuid
+from datetime import date, datetime
+from typing import Any, Literal
+
+from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
+
+from app.models.enums import RequestStatus
+
+
+def _blank_to_none(value: str | None) -> str | None:
+    if value is None:
+        return None
+    value = value.strip()
+    return value or None
+
+
+class AssignIn(BaseModel):
+    """TRIAGED -> SCHEDULED: the visit [start_at, end_at) in UTC (any offset is accepted
+    and converted; a time without an offset is rejected with 422)."""
+
+    technician_id: uuid.UUID
+    start_at: AwareDatetime
+    end_at: AwareDatetime
+
+
+class RescheduleIn(AssignIn):
+    """Move the visit to another time and/or technician (SCHEDULED or ACCEPTED)."""
+
+    reason: str | None = Field(default=None, max_length=1000)
+
+    _clean = field_validator("reason")(_blank_to_none)
+
+
+class Rejection(BaseModel):
+    """Why a technician cannot take the visit. The same codes are used by the assignment
+    endpoint (as the error) and by the candidate list (per technician)."""
+
+    code: str
+    message: str
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class Load(BaseModel):
+    """Active visits of the technician on the local day / week of the requested slot."""
+
+    day: date
+    visits_day: int
+    minutes_day: int
+    visits_week: int
+    minutes_week: int
+
+
+class CandidateOut(BaseModel):
+    technician_id: uuid.UUID
+    full_name: str
+    is_active: bool
+    skill_names: list[str]
+    missing_skills: list[str]
+    time_checked: bool = Field(
+        description="False when no start_at/end_at was given: only skills and activity were checked"
+    )
+    eligible: bool
+    rejections: list[Rejection]
+    load: Load
+
+
+class TimeOffIn(BaseModel):
+    start_at: AwareDatetime
+    end_at: AwareDatetime
+    reason: str = Field(default="", max_length=200)
+
+    @model_validator(mode="after")
+    def _after_start(self) -> "TimeOffIn":
+        if self.end_at <= self.start_at:
+            raise ValueError("end_at must be after start_at")
+        return self
+
+
+class TimeOffOut(BaseModel):
+    id: uuid.UUID
+    technician_id: uuid.UUID
+    start_at: datetime
+    end_at: datetime
+    reason: str
+
+
+class ScheduleWindow(BaseModel):
+    """One availability interval on a concrete day, as UTC instants."""
+
+    day: date
+    start_at: datetime
+    end_at: datetime
+
+
+class ScheduleAssignment(BaseModel):
+    id: uuid.UUID
+    request_id: uuid.UUID
+    request_title: str
+    request_status: RequestStatus
+    status: str
+    is_active: bool
+    start_at: datetime
+    end_at: datetime
+    timezone: str
+    conflicts: list[str] = Field(
+        description="OUTSIDE_AVAILABILITY, TIME_OFF, TECHNICIAN_INACTIVE, OVERLAP "
+        "(active visits only)"
+    )
+
+
+class TechnicianSchedule(BaseModel):
+    technician_id: uuid.UUID
+    full_name: str
+    is_active: bool
+    availability: list[ScheduleWindow]
+    time_off: list[TimeOffOut]
+    assignments: list[ScheduleAssignment]
+    has_conflicts: bool
+
+
+class ScheduleOut(BaseModel):
+    view: Literal["day", "week"]
+    timezone: str
+    days: list[date]
+    start_at: datetime
+    end_at: datetime
+    technicians: list[TechnicianSchedule]

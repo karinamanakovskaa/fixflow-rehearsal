@@ -9,7 +9,7 @@ Commands:
 import argparse
 import sys
 import uuid
-from datetime import time
+from datetime import date, time
 from typing import Any
 
 from sqlalchemy import select
@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app import seed_data
 from app.core.security import hash_password
 from app.db import get_sessionmaker
+from app.domain.availability import local_day_bounds_utc
 from app.models import (
     CategoryRequiredSkill,
     Organization,
@@ -26,8 +27,10 @@ from app.models import (
     OrgWorkingHours,
     ServiceCategory,
     Skill,
+    TechnicianAvailability,
     TechnicianProfile,
     TechnicianSkill,
+    TechnicianTimeOff,
     User,
 )
 from app.models.enums import Role
@@ -200,6 +203,56 @@ def run_seed(db: Session) -> dict[str, int]:
                 },
             )
 
+    tech_ids: dict[tuple[str, str], uuid.UUID] = {}
+    for (user_key, org_key), membership_id in membership_ids.items():
+        tech_id = db.scalar(
+            select(TechnicianProfile.id).where(TechnicianProfile.membership_id == membership_id)
+        )
+        if tech_id is not None:
+            tech_ids[(user_key, org_key)] = tech_id
+
+    # Weekly availability (SCHED-01): org working hours unless the seed lists an exception.
+    exceptions = {(u, o): rows for u, o, rows in seed_data.TECHNICIAN_AVAILABILITY}
+    for key, tech_id in tech_ids.items():
+        has_rows = db.scalar(
+            select(TechnicianAvailability.id)
+            .where(TechnicianAvailability.technician_id == tech_id)
+            .limit(1)
+        )
+        if has_rows is not None:  # never overwrite availability an admin has edited
+            continue
+        for weekday, start, end in exceptions.get(key, seed_data.WORKING_HOURS):
+            db.add(
+                TechnicianAvailability(
+                    organization_id=org_ids[key[1]],
+                    technician_id=tech_id,
+                    weekday=weekday,
+                    start_time=_parse_time(start),
+                    end_time=_parse_time(end),
+                )
+            )
+
+    # Time off: inclusive local dates -> [local midnight of the first day,
+    # local midnight after the last day) in UTC.
+    org_tz = {org["key"]: org["timezone"] for org in seed_data.ORGANIZATIONS}
+    for user_key, org_key, first, last, reason in seed_data.TECHNICIAN_TIME_OFF:
+        first_day, last_day = date.fromisoformat(first), date.fromisoformat(last)
+        start_at, end_at = local_day_bounds_utc(
+            first_day, (last_day - first_day).days + 1, org_tz[org_key]
+        )
+        _insert_ignore(
+            db,
+            TechnicianTimeOff,
+            {
+                "id": seed_uuid("time_off", f"{org_key}:{user_key}:{first}"),
+                "organization_id": org_ids[org_key],
+                "technician_id": tech_ids[(user_key, org_key)],
+                "start_at": start_at,
+                "end_at": end_at,
+                "reason": reason,
+            },
+        )
+
     db.commit()
     return {
         "organizations": len(org_ids),
@@ -207,6 +260,8 @@ def run_seed(db: Session) -> dict[str, int]:
         "memberships": len(membership_ids),
         "skills": len(skill_ids),
         "categories": len(seed_data.CATEGORIES),
+        "technicians": len(tech_ids),
+        "time_off": len(seed_data.TECHNICIAN_TIME_OFF),
     }
 
 

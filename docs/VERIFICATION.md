@@ -244,3 +244,66 @@ customer cancel TRIAGED: 403                    # TRANSITION_FORBIDDEN_FOR_ROLE
 customer list total: 1                          # own requests only
 timeline: ['CREATED', 'STATUS_CHANGED']
 ```
+
+## Phase 4 — technicians, availability, assignments (2026-11-13)
+
+### Automated
+
+```console
+$ cd backend && uv run ruff check . && uv run ruff format --check . && uv run ty check . && uv run pytest -q
+All checks passed!
+78 files already formatted
+All checks passed!
+597 passed, 1 warning in 135.94s (0:02:15)
+```
+
+New tests:
+
+- `tests/test_slots.py` — the author's `slots_draft.py` checks (overlaps, free slots), same values.
+- `tests/test_availability.py` — UTC ↔ Asia/Bishkek, visit across local midnight, "whole visit
+  inside one interval", half-open overlap, local day/week bounds.
+- `tests/test_scheduling_api.py` — assign (status + history + audit + assignment row with the
+  org timezone), 11–12 vs 11:30–12:30 → 409, 11–12 and 12–13 both OK, missing skill → 409
+  `MISSING_SKILLS`, start in the past → 422 `START_IN_PAST`, < 30 min, outside availability,
+  time off, disabled technician/membership (ROLE-05), other org → 404, wrong status → 409,
+  roles → 403; reschedule (from SCHEDULED and ACCEPTED, failed reschedule changes nothing),
+  decline → reassign keeps both rows, completed/canceled visits kept; candidates (reasons,
+  load, ordering, same codes as the assignment answer); day/week schedule, technician sees only
+  self, conflicts for time off / disabled technician; admin availability and time off.
+- `tests/test_assignment_concurrency.py` — two overlapping assignments of one technician from
+  two threads (own sessions) → exactly one 201, one 409; six parallel attempts on one slot →
+  one 201; one request assigned twice in parallel → one 201; deterministic race where the
+  rival row is invisible to the pre-check and the EXCLUDE constraint decides → 409
+  `ASSIGNMENT_CONFLICT`, whole command rolled back.
+  Mutation check: with `ex_assignments_no_overlap` dropped in `fixflow_test`, the six-thread and
+  the deterministic tests fail; after restoring the constraint all four pass.
+- `tests/test_seed.py` — technicians get working hours or their listed exception, the vacation
+  dates are inclusive in Asia/Bishkek, the seed stays idempotent.
+
+### Migration
+
+On the test database: `alembic check` → "No new upgrade operations detected";
+`downgrade 0003_phase3_requests` → `upgrade head` → `0004_phase4_scheduling (head)`. The rebuilt
+backend container reports `0004_phase4_scheduling (head)`; `python -m app.cli seed` →
+`technicians=6, time_off=1`.
+
+### Manual check on the compose stack (demo users)
+
+Dispatcher creates a property for `customer.a`; the customer files two "Electrical repair"
+requests; the dispatcher triages them and asks for candidates on Tuesday 2026-11-17 11:00–12:00
+(Asia/Bishkek):
+
+```console
+candidates for 2026-11-17
+  Gulnara Technician   eligible=True  reasons=[]
+  Timur Technician     eligible=True  reasons=[]
+  Azamat Technician    eligible=False reasons=['TIME_OFF']         # seeded vacation 17-19 Nov
+  Erlan Technician     eligible=False reasons=['MISSING_SKILLS']   # carpentry only
+assign 11-12: 201 SCHEDULED
+assign 11:30-12:30: 409 ASSIGNMENT_CONFLICT
+assign 12-13: 201
+  week Azamat Technician    visits=0 time_off=1 conflicts=False
+  week Erlan Technician     visits=0 time_off=0 conflicts=False
+  week Gulnara Technician   visits=0 time_off=0 conflicts=False
+  week Timur Technician     visits=2 time_off=0 conflicts=False
+```

@@ -70,9 +70,12 @@ event with safe before/after values.
 | PATCH | `/skills/{id}` | `{name?, is_active?}` |
 | GET, POST | `/categories` | `{name, description, default_duration_minutes (30–1440), required_skill_ids}` |
 | PATCH | `/categories/{id}` | also `is_active: false` to retire a category |
-| GET | `/technicians` | technician profiles with skills |
-| PATCH | `/technicians/{id}` | `{notes?, is_active?}` |
+| GET | `/technicians` | technician profiles with skills and weekly `availability` |
+| PATCH | `/technicians/{id}` | `{notes?, is_active?}`; inactive → no new assignments (ROLE-05) |
 | PUT | `/technicians/{id}/skills` | `{skill_ids: [...]}` (skills of the same org only) |
+| PUT | `/technicians/{id}/availability` | weekly availability, same body as `/working-hours` (local time of the org); no intervals = never available |
+| GET, POST | `/technicians/{id}/time-off` | `{start_at, end_at, reason?}` UTC `[start, end)`, offset required; may overlap an existing visit (shown as a conflict in `/schedule`) |
+| DELETE | `/technicians/{id}/time-off/{time_off_id}` | `204` |
 
 ```console
 $ curl -s localhost:8000/api/v1/admin/settings -H "Authorization: Bearer $TOKEN" -H "X-Org-Id: $ORG_A"
@@ -115,7 +118,7 @@ customer (own active properties and their assets). Technician: `403` on these li
 | POST | `/requests/{id}/triage-notes` | DISPATCHER/ADMIN | `{body, client_command_id}`; internal note; same id + same body → same note, other body → `409 IDEMPOTENCY_KEY_REUSED` |
 
 Transition errors: `409 ILLEGAL_TRANSITION` (not in the table), `409 USE_ASSIGNMENT_ENDPOINT`
-(`→ SCHEDULED`), `409 STATUS_CHANGED` (stale `expected_status`), `403
+(`→ SCHEDULED`, use `POST /requests/{id}/assignment`), `409 STATUS_CHANGED` (stale `expected_status`), `403
 TRANSITION_FORBIDDEN_FOR_ROLE`, `403 NOT_ASSIGNED_TECHNICIAN`, `404 REQUEST_NOT_FOUND`, `422
 REASON_REQUIRED`, `422 NOTE_REQUIRED`.
 
@@ -124,6 +127,50 @@ $ curl -s -X POST localhost:8000/api/v1/requests/$RID/transitions -H "Authorizat
     -H "X-Org-Id: $ORG_A" -H 'Content-Type: application/json' -d '{"to_status":"IN_PROGRESS"}'
 {"error":{"code":"ILLEGAL_TRANSITION","message":"Cannot move a request from TRIAGED to IN_PROGRESS",
  "details":{"from_status":"TRIAGED","to_status":"IN_PROGRESS","allowed_targets":["CANCELED","SCHEDULED"]},"request_id":"..."}}
+```
+
+## Scheduling (phase 4)
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/requests/{id}/candidates` | DISPATCHER/ADMIN | `start_at`, `end_at` (both or neither), `eligible_only`, `limit`/`offset`. Every technician with `skill_names`, `missing_skills`, `eligible`, `rejections[]`, `load` (visits/minutes on the local day and week). Eligible first, then least loaded |
+| POST | `/requests/{id}/assignment` | DISPATCHER/ADMIN | `{technician_id, start_at, end_at}` → `201` request details; TRIAGED → SCHEDULED + assignment in one transaction |
+| POST | `/requests/{id}/assignment/reschedule` | DISPATCHER/ADMIN | `{technician_id, start_at, end_at, reason?}`; SCHEDULED/ACCEPTED only; old assignment → UNASSIGNED, history `→ TRIAGED → SCHEDULED`, new assignment |
+| GET | `/schedule` | staff; TECHNICIAN (own only) | `date` (local), `view=day\|week` (Monday–Sunday), `technician_id?`, `include_ended?`. Per technician: availability windows, time off, visits with `conflicts` |
+
+Unassign and decline are transitions: `POST /requests/{id}/transitions {"to_status": "TRIAGED"}`
+(staff: unassign, technician: decline). The assignment row stays with status UNASSIGNED/DECLINED.
+
+The same rule set answers both the candidate list and the assignment command, so their reason
+codes always match:
+
+| Code | Meaning | Assignment answer |
+|---|---|---|
+| `END_BEFORE_START`, `DURATION_TOO_SHORT`, `START_IN_PAST` | bad time (SCHED-02, minimum 30 min) | `422` with this code |
+| `TECHNICIAN_INACTIVE` | profile, membership or account disabled (ROLE-05) | `409 ASSIGNMENT_REJECTED` |
+| `MISSING_SKILLS` | lacks one of the category skills (`details.missing_skills`) | `409 ASSIGNMENT_REJECTED` |
+| `OUTSIDE_AVAILABILITY` | not inside ONE weekly interval in the org timezone (also: crosses local midnight) | `409 ASSIGNMENT_REJECTED` |
+| `TIME_OFF` | overlaps a time-off interval | `409 ASSIGNMENT_REJECTED` |
+| `OVERLAPS_ASSIGNMENT` | overlaps an active visit `[start, end)` | `409 ASSIGNMENT_CONFLICT` (alone) |
+
+All reasons are listed in `error.details.rejections`. A race that passes the pre-check is stopped
+by the EXCLUDE constraint → `409 ASSIGNMENT_CONFLICT` with `details.constraint =
+"ex_assignments_no_overlap"`. Other errors: `404 TECHNICIAN_NOT_FOUND` (also another org),
+`409 ILLEGAL_TRANSITION` (request not TRIAGED), `409 NOTHING_TO_RESCHEDULE`,
+`422 WINDOW_INCOMPLETE` (candidates), `403 FORBIDDEN_ROLE`.
+
+```console
+$ curl -s "localhost:8000/api/v1/requests/$RID/candidates?start_at=2026-11-17T11:00:00%2B06:00&end_at=2026-11-17T12:00:00%2B06:00" \
+    -H "Authorization: Bearer $DISPATCHER" -H "X-Org-Id: $ORG_A"
+{"items":[{"full_name":"Gulnara Technician","eligible":true,"rejections":[],...},
+          {"full_name":"Azamat Technician","eligible":false,"rejections":[{"code":"TIME_OFF",...}],...},
+          {"full_name":"Erlan Technician","eligible":false,"missing_skills":["Electrical"],...}],"total":4,...}
+
+$ curl -s -X POST localhost:8000/api/v1/requests/$RID2/assignment -H "Authorization: Bearer $DISPATCHER" \
+    -H "X-Org-Id: $ORG_A" -H 'Content-Type: application/json' \
+    -d '{"technician_id":"'$TECH_A'","start_at":"2026-11-17T11:30:00+06:00","end_at":"2026-11-17T12:30:00+06:00"}'
+{"error":{"code":"ASSIGNMENT_CONFLICT","message":"The technician already has a visit at this time",
+ "details":{"rejections":[{"code":"OVERLAPS_ASSIGNMENT",...}]},"request_id":"..."}}
 ```
 
 ## Health
