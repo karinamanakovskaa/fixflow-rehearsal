@@ -394,6 +394,92 @@ Requests created before phase 6a get a `STARTED` event at their creation time wi
 **current** priority (the original one is not known), a `PAUSED` event if an estimate waits and
 a `STOPPED` event if they are completed, closed or canceled. The first `sla-scan` fills the cache.
 
+## Preventive maintenance (phase 6b)
+
+### Generated requests belong to the owner of the site
+A request generated from a plan gets `customer_membership_id` = the owner of the asset's property
+(`properties.customer_membership_id`). That customer sees the planned work like their own request
+and can confirm its closure; other customers get 404. If the property has no owner, the request
+has no customer and only staff and the assigned technician see it. `created_by_user_id` is the
+staff member who ran the generation through the API, or empty for the CLI. *Decided by the
+project owner, 2026-11-13.*
+
+### One request per occurrence, also for overlapping runs
+Generation creates a request for every occurrence date `<= as_of` (inclusive) that has none yet:
+WEEKLY = every 7 days from the first date, MONTHLY = the same day each month (the 31st falls on the
+last day of a shorter month, `domain/pm_schedule.py`). `UNIQUE(maintenance_plan_id,
+occurrence_date)` + `INSERT ... ON CONFLICT DO NOTHING` guarantee one request per occurrence; the
+plan and asset rows are also locked (`FOR UPDATE`, id order) so overlapping runs queue up. Only the
+run that inserted a request writes its history, audit (`request.created` with plan id and date),
+asset history and SLA `STARTED` - the same code as customer requests (`record_created`), so the
+generated request follows the shared lifecycle. The SLA clock starts when the request is created,
+not at the occurrence date.
+
+### What stops generation
+- `is_active = false` on the plan (PATCH): no new requests, the generated ones stay.
+- RETIRED asset: no new requests (reported as `skipped: ASSET_RETIRED`), a plan of a retired asset
+  cannot be re-enabled, and a new plan needs an `ACTIVE` asset (`409 ASSET_NOT_ACTIVE` for
+  OUT_OF_SERVICE). An OUT_OF_SERVICE asset keeps generating: maintenance is often what brings it
+  back.
+- Inactive category: skipped (`CATEGORY_INACTIVE`) until the category is active again; nothing is
+  lost, the next run creates the missed occurrences.
+
+Dates and frequency of a plan cannot be edited (only title, description, priority, active flag):
+changing them would change the meaning of occurrences already generated. Create a new plan.
+
+### Running generation
+`python -m app.cli pm-generate [--as-of YYYY-MM-DD]` runs every active organization (one
+transaction per org; without `--as-of` each org uses today in its own timezone). Staff can run it
+for their own org with `POST /maintenance-plans/generate` (optional `Idempotency-Key`; at most 366
+days ahead). There is no built-in scheduler (same as `sla-scan`).
+
+## Reports (phase 6b)
+
+### Periods and time zones
+Reports take org-local dates `date_from`..`date_to` (inclusive; default the last 14 days up to
+today; at most 366 days). The range becomes the UTC interval [local midnight of `date_from`, local
+midnight after `date_to`). Daily charts group by the **local** day (`timezone(org_tz, ts)`), so a
+request created at 01:00 in Bishkek counts on that day even though it is still the previous day in
+UTC.
+
+### Which numbers mean what
+- Status counts, open and overdue (open with a passed SLA deadline) are the **current** state; the
+  period does not apply to them. Completions are counted by `completed_at` in the period.
+- New vs completed per day and the priority/category distribution count requests created in the
+  period.
+- Filters: category, property ("object") and technician. A technician filter selects requests
+  where the technician has an active or completed visit (declined/unassigned visits do not count).
+- REPORT-04: `approved_estimates_total_tyiyn` = estimates in status APPROVED whose decision falls in
+  the period; `materials_used_total_tyiyn` = write-offs in the period at the unit price stored at
+  use time. Integer tyiyn; never called revenue, no payments.
+
+### Technician utilization (REPORT-03)
+`utilization = scheduled minutes / available minutes`, for the period.
+- **Scheduled**: the part inside the period of visits with status SCHEDULED, ACCEPTED,
+  IN_PROGRESS, BLOCKED or COMPLETED. Declined, unassigned and canceled visits do not count.
+  Category/property filters narrow the visits; the capacity stays the same.
+- **Available**: each technician's weekly availability (local wall-clock time of the org) on every
+  day of the period, converted to UTC per interval (correct across DST changes), minus their time
+  off. Org holidays are **not** subtracted, because the scheduler also allows visits on a holiday
+  when the technician is available. *Decided by the project owner.*
+- **Inactive technicians** (profile, membership or account disabled) are excluded from both sums.
+- **Not capped at 100%.** Above 100% happens when visits stand where the technician is no longer
+  available (time off or availability changed after the visit was planned). The row is flagged
+  `overloaded` instead of hiding the problem. *Decided by the project owner.*
+- Totals are sum/sum over all counted technicians (not an average of percentages); `null` when no
+  minutes are available. Percent has one decimal.
+
+### Access
+Reports: DISPATCHER and ADMIN (staff). Audit feed: ADMIN only (ROLE-01: "administrator: ...
+reports and audit"). Every query is filtered by the caller's organization; ids of another org
+used as filters simply match nothing, and an org the caller is not a member of is 404.
+
+### Audit feed
+`GET /audit-events` lists the org's immutable audit events newest first, with filters by actor,
+exact action, object type/id and org-local dates. Events without an organization (failed login
+with an unknown email) are in no org feed. Before/after snapshots are the whitelisted, secret-free
+values stored when the event was written.
+
 ## Android app (phase 1b)
 
 ### API address: build-time default, editable in the app

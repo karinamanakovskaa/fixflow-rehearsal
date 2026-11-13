@@ -199,9 +199,10 @@ the protection survives restarts and works across API workers:
 | `POST /requests/{id}/assignment`, `.../assignment/reschedule` | header `Idempotency-Key` (optional, 8–128 chars `[A-Za-z0-9_.:-]`) |
 | `POST /estimates/{id}/approve`, `/reject` | header `Idempotency-Key` (optional) |
 | `POST /requests/{id}/files` | form field `client_command_id` (UUID, **required**); the payload hash includes the file's SHA-256 |
+| `POST /maintenance-plans/generate` | header `Idempotency-Key` (optional); without it a repeat is still safe (see below) |
 
-Ids are scoped per organization, user and command type. PM generation (phase 6) uses a database
-unique constraint instead.
+Ids are scoped per organization, user and command type. PM generation is additionally protected
+by the database: `UNIQUE(maintenance_plan_id, occurrence_date)` + `ON CONFLICT DO NOTHING`.
 
 ## Estimates (phase 5a)
 
@@ -344,6 +345,44 @@ SLA scan: organizations=2, checked=6, overdue=6, escalated=0
 
 Each newly overdue request gets one `sla_escalations` row and one `sla.overdue` notification per
 active dispatcher/admin of its org.
+
+## Preventive maintenance (phase 6b)
+
+DISPATCHER and ADMIN only (customers and technicians `403`); another org's plan is `404`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/maintenance-plans` | paginated, sorted by title; filters `asset_id`, `is_active`. Each item has `next_occurrence` (null when disabled or the asset is retired), `generated_count`, `last_occurrence_date` |
+| POST | `/maintenance-plans` | `{asset_id, category_id, title (5-120), description (20-3000), priority (default NORMAL), first_date, frequency: WEEKLY or MONTHLY}` → `201`. `409 ASSET_RETIRED`, `409 ASSET_NOT_ACTIVE` (OUT_OF_SERVICE), `422 CATEGORY_INACTIVE`, `404 ASSET_NOT_FOUND` / `CATEGORY_NOT_FOUND` |
+| GET | `/maintenance-plans/{id}` | one plan |
+| PATCH | `/maintenance-plans/{id}` | `{title?, description?, priority?, is_active?}`; `is_active: false` stops future generation, past requests stay; re-enabling a plan of a retired asset → `409 ASSET_RETIRED` |
+| GET | `/maintenance-plans/{id}/requests` | generated requests (history), newest occurrence first, paginated |
+| POST | `/maintenance-plans/generate` | `{as_of?: date}` (default today in the org timezone; more than 366 days ahead → `422 AS_OF_TOO_FAR`). Creates a SUBMITTED request for every due occurrence `<= as_of` of this org's active plans. Response `{as_of, organizations, plans_checked, created, already_existing, skipped: [{plan_id, reason}], created_request_ids}` |
+
+Generated requests have `maintenance_plan_id` and `occurrence_date`, belong to the owner of the
+asset's property (or to no customer), and use the normal lifecycle, history, audit and SLA.
+CLI: `python -m app.cli pm-generate [--as-of YYYY-MM-DD]` (all active organizations).
+
+## Reports (phase 6b)
+
+DISPATCHER and ADMIN only. Common query parameters: `date_from`, `date_to` (org-local dates,
+inclusive; default the last 14 days up to today; at most 366 days, else `422 PERIOD_TOO_LONG`;
+`date_from > date_to` → `422 INVALID_PERIOD`), `category_id`, `property_id`, `technician_id`.
+Every response has `period {date_from, date_to, days, timezone, start_at, end_at}`. Money is
+integer tyiyn (KGS). Methodology: `docs/PRODUCT_DECISIONS.md` → "Reports (phase 6b)".
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/reports/dashboard` | `by_status` (all statuses, current), `open_count`, `overdue_count`, `completed_in_period`, `upcoming_visits` (next 10 active visits), `utilization` totals |
+| GET | `/reports/daily` | `unit: "requests"`, `days: [{date, created, completed}]` (zero-filled, local days), `by_priority`, `by_category` (requests created in the period) |
+| GET | `/reports/utilization` | per active technician `{scheduled_minutes, available_minutes, utilization_pct, overloaded}`, paginated (`limit` ≤ 100, `offset`), `totals` over all technicians, `methodology` text |
+| GET | `/reports/costs` | `approved_estimates_count`, `approved_estimates_total_tyiyn`, `materials_used_count`, `materials_used_total_tyiyn`, `currency: "KGS"` (approvals, not revenue) |
+
+## Audit feed (phase 6b)
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/audit-events` | ADMIN | this org's immutable audit events, newest first, paginated. Filters: `actor_user_id`, `action` (exact), `object_type`, `object_id`, `date_from`, `date_to` (org-local, inclusive). Item: `{id, created_at, actor_user_id, actor_name, action, object_type, object_id, before, after, request_id, ip}` |
 
 ## Notifications (phase 5b)
 

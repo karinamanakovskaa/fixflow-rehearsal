@@ -157,7 +157,7 @@ def test_asset_page_shows_open_work_last_service_and_next_plan(env: Env) -> None
             asset_id=env.asset_a.id,
             category_id=env.category_a.id,
             title="Filter change",
-            description="Replace the filters",
+            description="Replace the air filters",
             priority="NORMAL",
             first_date=today + timedelta(days=10),
             frequency="MONTHLY",

@@ -11,8 +11,10 @@ from app.api import (
     files,
     health,
     inventory,
+    maintenance,
     notifications,
     properties,
+    reports,
     requests,
     scheduling,
     sla,
@@ -27,6 +29,8 @@ api_router.include_router(assets.router)
 api_router.include_router(requests.router)
 api_router.include_router(scheduling.router)
 api_router.include_router(sla.router)
+api_router.include_router(maintenance.router)
+api_router.include_router(reports.router)
 api_router.include_router(estimates.router)
 api_router.include_router(inventory.router)
 api_router.include_router(files.router)

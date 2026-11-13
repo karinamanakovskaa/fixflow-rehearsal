@@ -7,6 +7,9 @@ Commands:
   sla-scan [--now ISO]                  refresh SLA deadlines of open requests and create
                                         one escalation per newly overdue request (SLA-06/07);
                                         safe to repeat; --now evaluates at another moment
+  pm-generate [--as-of YYYY-MM-DD]      create requests for every due maintenance occurrence
+                                        up to the date, inclusive (PM-02/05); default: today
+                                        in each org's timezone; never duplicates (PM-03)
 """
 
 import argparse
@@ -37,7 +40,7 @@ from app.models import (
     User,
 )
 from app.models.enums import Role
-from app.services import sla
+from app.services import maintenance, sla
 from app.services.audit import record_user_event
 from app.services.auth import normalize_email, revoke_all_sessions
 
@@ -316,6 +319,13 @@ def _aware_datetime(value: str) -> datetime:
     return parsed
 
 
+def _date(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("expected a date YYYY-MM-DD") from exc
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -325,6 +335,8 @@ def main(argv: list[str] | None = None) -> int:
     p_active.add_argument("--active", required=True, type=_bool)
     p_scan = sub.add_parser("sla-scan", help="escalate overdue requests (safe to repeat)")
     p_scan.add_argument("--now", type=_aware_datetime, default=None)
+    p_pm = sub.add_parser("pm-generate", help="generate due maintenance requests (safe to repeat)")
+    p_pm.add_argument("--as-of", dest="as_of", type=_date, default=None)
     args = parser.parse_args(argv)
 
     with get_sessionmaker()() as db:
@@ -340,6 +352,16 @@ def main(argv: list[str] | None = None) -> int:
                 f"SLA scan: organizations={result.organizations}, checked={result.checked}, "
                 f"overdue={result.overdue}, escalated={result.escalated}"
             )
+        elif args.command == "pm-generate":
+            pm = maintenance.generate_all(db, args.as_of)
+            print(
+                f"PM generation (as of {args.as_of or 'today per org'}): "
+                f"organizations={pm.organizations}, plans={pm.plans_checked}, "
+                f"created={pm.created}, already_existing={pm.already_existing}, "
+                f"skipped={len(pm.skipped)}"
+            )
+            for skipped in pm.skipped:
+                print(f"  skipped plan {skipped.plan_id}: {skipped.reason}")
     return 0
 
 

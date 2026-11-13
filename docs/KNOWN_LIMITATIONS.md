@@ -35,4 +35,8 @@ with every phase and is finalized in phase 13.
 | Estimates, inventory and notes UI | API only in phase 5a; web screens in phases 8-10, technician write-off and notes in the Android app in phases 11-12. |
 | SLA escalation needs a scheduler | `sla-scan` is a command, not a background job: escalations appear when it runs (by hand or from cron). The status shown in lists and details is always current without it. |
 | SLA history of old requests | Requests created before migration 0007 start their SLA with the priority they had at migration time. |
+| PM generation needs a scheduler | `pm-generate` is a command (or the staff API call), not a background job: planned requests appear when it runs. A missed run loses nothing; the next run creates every missed occurrence. |
+| PM plan dates are fixed | First date and frequency of a plan cannot be edited; disable it and create a new plan. |
+| Maintenance, reports and audit UI | API only in phase 6b; web screens (plans, next occurrence, history, dashboard, charts, audit) in phase 10. |
+| Utilization with edited availability | Utilization uses the **current** weekly availability for the whole period (past weeks too); availability history is not stored. |
 | SLA UI | API only; the web SLA column, filter and overdue queue come in phases 9-10, the Android SLA line in phase 11. |
