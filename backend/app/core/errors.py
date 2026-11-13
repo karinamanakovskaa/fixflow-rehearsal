@@ -6,10 +6,13 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = logging.getLogger("fixflow.errors")
+
+# deadlock_detected, serialization_failure: PostgreSQL aborted one of two racing transactions.
+RETRYABLE_SQLSTATES = frozenset({"40P01", "40001"})
 
 
 class ApiError(Exception):
@@ -98,6 +101,32 @@ def install_error_handlers(app: FastAPI) -> None:
             ),
         )
 
+    async def operational_error(request: Request, exc: Exception) -> JSONResponse:
+        # Safety net for races PostgreSQL resolves by aborting one transaction (deadlock,
+        # serialization failure). The transaction was rolled back, nothing was written:
+        # report a retryable conflict instead of a 500.
+        assert isinstance(exc, OperationalError)  # noqa: S101
+        sqlstate = getattr(exc.orig, "sqlstate", None)
+        if sqlstate in RETRYABLE_SQLSTATES:
+            logger.warning(
+                "concurrent update aborted",
+                extra={
+                    "fields": {
+                        "request_id": getattr(request.state, "request_id", None),
+                        "sqlstate": sqlstate,
+                    }
+                },
+            )
+            return JSONResponse(
+                status_code=409,
+                content=error_body(
+                    request,
+                    "CONCURRENT_UPDATE",
+                    "Another change happened at the same time; reload and try again",
+                ),
+            )
+        return await unhandled_error(request, exc)
+
     async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
         # Log the type and request id only; messages may contain data we must not log.
         logger.error(
@@ -116,6 +145,7 @@ def install_error_handlers(app: FastAPI) -> None:
 
     app.add_exception_handler(ApiError, api_error)
     app.add_exception_handler(IntegrityError, integrity_error)
+    app.add_exception_handler(OperationalError, operational_error)
     app.add_exception_handler(Exception, unhandled_error)
     app.add_exception_handler(StarletteHTTPException, http_error)
     app.add_exception_handler(RequestValidationError, validation_error)

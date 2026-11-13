@@ -7,11 +7,15 @@ server would then refuse.
 Concurrency (SCHED-04) is handled by PostgreSQL, never in process memory:
 - the request row is locked (`SELECT ... FOR UPDATE`) by the transition service helpers,
   so two commands on the same request run one after another and re-read its status;
-- the technician row is locked `FOR SHARE`: concurrent assignments of one technician
-  still run in parallel, but disabling the technician or editing their time off
-  (`FOR UPDATE`) waits until the assignment is committed, and vice versa;
-- two overlapping visits of one technician that pass the pre-check at the same moment
-  are stopped by the EXCLUDE constraint `ex_assignments_no_overlap`; the loser gets 409.
+- the technician row is locked `FOR NO KEY UPDATE` (always after the request row):
+  assignments of one technician run one after another, so the overlap pre-check always
+  sees a rival visit committed a moment earlier and answers 409 `ASSIGNMENT_CONFLICT`.
+  The mode does not conflict with the `FOR KEY SHARE` lock that foreign-key checks take,
+  and disabling the technician or editing their time off (`FOR UPDATE`) waits for it.
+  (A shared lock let several inserts race into the GiST EXCLUDE check, where PostgreSQL
+  can break the mutual wait only with `deadlock detected` - that surfaced as a 500.)
+- the EXCLUDE constraint `ex_assignments_no_overlap` stays the last line of defence for
+  writers that do not take the technician lock; its violation is a 409 as well.
 
 Unassign and decline stay plain transitions to TRIAGED (`services/lifecycle.py`).
 """
@@ -124,8 +128,8 @@ def _load_techs(
     if tech_id is not None:
         stmt = stmt.where(TechnicianProfile.id == tech_id)
     if lock:
-        # FOR SHARE on the technician row only (see the module docstring).
-        stmt = stmt.with_for_update(read=True, of=TechnicianProfile)
+        # FOR NO KEY UPDATE on the technician row only (see the module docstring).
+        stmt = stmt.with_for_update(of=TechnicianProfile, key_share=True)
     rows = db.execute(stmt).all()
     skills = _skill_ids_of(db, [t.id for t, _, _ in rows])
     return [

@@ -433,6 +433,25 @@ transaction per org; without `--as-of` each org uses today in its own timezone).
 for their own org with `POST /maintenance-plans/generate` (optional `Idempotency-Key`; at most 366
 days ahead). There is no built-in scheduler (same as `sla-scan`).
 
+## Concurrency fixes (phase 7)
+
+### Assignments of one technician are serialized
+Originally the assignment command locked the technician row `FOR SHARE`, so several assignments
+of one technician ran fully in parallel and the GiST `EXCLUDE` constraint decided the winner. With
+six simultaneous attempts on one slot PostgreSQL sometimes broke the mutual wait inside the
+exclusion check with `deadlock detected`, which the API reported as `500` (seen in the DB log,
+`while checking exclusion constraint`). Now the technician row is locked `FOR NO KEY UPDATE`
+after the request row: assignments of one technician run one after another, the overlap
+pre-check sees the visit committed a moment earlier and the loser gets `409 ASSIGNMENT_CONFLICT`.
+The mode does not block foreign-key checks (`FOR KEY SHARE`), so the `EXCLUDE` constraint still
+guards writers that skip the lock (`test_exclude_constraint_decides_when_the_precheck_cannot_see_the_rival`).
+Trade-off: two dispatchers assigning the same technician wait for each other for a few
+milliseconds; assignments of different technicians stay parallel.
+
+As a general safety net, a transaction PostgreSQL aborts because of a race (`40P01`
+deadlock, `40001` serialization failure) is answered `409 CONCURRENT_UPDATE` ("reload and try
+again") instead of `500`; nothing was written (`tests/test_error_handlers.py`).
+
 ## Reports (phase 6b)
 
 ### Periods and time zones
