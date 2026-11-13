@@ -2,7 +2,7 @@
 
 Sources: status history (creation is its first row, the completion note is part of the
 COMPLETED row), triage audit events, notes, assignments, estimate versions and material
-usage, uploaded files. Feedback joins here in phase 6.
+usage, uploaded files, the customer's rating (feedback).
 A customer does not see internal notes, internal triage events or estimate drafts (COMM-01).
 """
 
@@ -19,6 +19,7 @@ from app.models import (
     Assignment,
     AuditEvent,
     Estimate,
+    Feedback,
     InventoryItem,
     MaterialUsage,
     OrganizationMembership,
@@ -135,6 +136,26 @@ def build_timeline(db: Session, ctx: OrgContext, req: ServiceRequest) -> list[Ti
     raw.extend(_estimate_entries(db, ctx, req, is_customer=is_customer))
     raw.extend(_material_entries(db, ctx, req))
     raw.extend(_file_entries(db, ctx, req))
+    rating = db.scalar(
+        select(Feedback).where(
+            Feedback.organization_id == ctx.org_id, Feedback.request_id == req.id
+        )
+    )
+    if rating is not None:
+        author = db.scalar(
+            select(OrganizationMembership.user_id).where(
+                OrganizationMembership.id == rating.customer_membership_id
+            )
+        )
+        raw.append(
+            (
+                rating.created_at,
+                "FEEDBACK",
+                author,
+                f"Rated {rating.rating} of 5",
+                {"rating": rating.rating, "comment": rating.comment},
+            )
+        )
 
     names = _names(db, {actor for _, _, actor, _, _ in raw if actor is not None})
     raw.sort(key=lambda item: item[0])

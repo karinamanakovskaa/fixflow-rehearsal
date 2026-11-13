@@ -111,11 +111,28 @@ class AllowedAction(BaseModel):
         "add_triage_note",
         "add_note",
         "use_material",
+        "decide_estimate",
+        "rate",
     ]
     to_status: RequestStatus | None = None
     reason_required: bool = False
     note_required: bool = False
     photo_required: bool = False
+
+
+class FeedbackIn(BaseModel):
+    """WEB-02: the customer's rating of a closed request (1-5 stars, optional comment)."""
+
+    model_config = _STRIP
+
+    rating: int = Field(ge=1, le=5)
+    comment: str = Field(default="", max_length=1000)
+
+
+class FeedbackOut(BaseModel):
+    rating: int
+    comment: str
+    created_at: datetime
 
 
 class TimelineEntry(BaseModel):
@@ -153,6 +170,7 @@ class RequestDetail(BaseModel):
     sla: SlaOut
     materials: list[dict[str, Any]] = Field(default_factory=list)
     attachments: list[FileOut] = Field(default_factory=list)
+    feedback: FeedbackOut | None = None
     allowed_actions: list[AllowedAction]
     timeline: list[TimelineEntry]
 
@@ -164,6 +182,11 @@ class TransitionIn(BaseModel):
     expected_status: RequestStatus | None = Field(
         default=None,
         description="Status the client saw. If the request has moved on meanwhile -> 409.",
+    )
+    feedback: FeedbackIn | None = Field(
+        default=None,
+        description="Only when the customer closes a COMPLETED request: an optional rating "
+        "saved in the same transaction as the close",
     )
 
     _clean = field_validator("reason", "note")(_blank_to_none)

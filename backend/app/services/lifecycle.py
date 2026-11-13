@@ -26,12 +26,12 @@ from app.core.errors import ApiError
 from app.domain import lifecycle
 from app.domain import lifecycle_rules as rules
 from app.models import Assignment, RequestStatusHistory, ServiceRequest
-from app.models.enums import AssignmentStatus, RequestStatus, Role
+from app.models.enums import AssignmentStatus, EstimateStatus, RequestStatus, Role
 from app.schemas.requests import AllowedAction, TransitionIn
-from app.services import files, notifications, sla
+from app.services import feedback, files, notifications, sla
 from app.services.assets import add_asset_history
 from app.services.common import audit, utcnow
-from app.services.estimates import start_blocked_by_estimate
+from app.services.estimates import current_sent_estimate, start_blocked_by_estimate
 from app.services.request_access import (
     active_assignment,
     get_visible_request,
@@ -248,6 +248,14 @@ def apply_transition(
             "NOTE_REQUIRED",
             f"A resolution note is required for {from_status} -> {to_status}",
         )
+    if body.feedback is not None and not (
+        to_status == RequestStatus.CLOSED and ctx.role is Role.CUSTOMER
+    ):
+        raise ApiError(
+            422,
+            "FEEDBACK_NOT_ALLOWED",
+            "A rating can only be given by the customer when closing the request",
+        )
     _check_extra_conditions(db, req, assignment, from_status, body)
 
     now = utcnow()
@@ -297,6 +305,9 @@ def apply_transition(
         {"status": from_status, "assignment_status": assignment_before},
         after,
     )
+    if body.feedback is not None:
+        # WEB-02: the rating is saved in the same transaction as the close.
+        feedback.add_feedback(db, ctx, req, body.feedback)
     # SLA-05: completion/cancellation freeze the result, rework continues the clock.
     sla.status_changed(db, req, from_status, actor_user_id=ctx.user_id, at=now)
     if req.asset_id is not None and to_status in _ASSET_HISTORY_STATUSES:
@@ -372,4 +383,11 @@ def allowed_actions(
         actions.append(AllowedAction(action="triage", reason_required=True))
         actions.append(AllowedAction(action="mark_duplicate"))
         actions.append(AllowedAction(action="add_triage_note"))
+    if ctx.role is Role.CUSTOMER and not lifecycle.is_final(req.status):
+        # EST-03: same conditions as `estimates.decide` (own request, waiting version).
+        current = current_sent_estimate(db, req)
+        if current is not None and current.status == EstimateStatus.AWAITING_APPROVAL:
+            actions.append(AllowedAction(action="decide_estimate", reason_required=True))
+    if feedback.can_rate(db, ctx, req):
+        actions.append(AllowedAction(action="rate"))
     return actions

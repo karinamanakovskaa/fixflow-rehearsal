@@ -9,7 +9,7 @@ from app.api.deps import CustomerCtx, DbSession, OrgCtx, StaffCtx
 from app.models.enums import Priority, RequestStatus, SlaStatus
 from app.schemas import requests as s
 from app.schemas.common import Page, PageParams, page_params
-from app.services import lifecycle, notes
+from app.services import feedback, lifecycle, notes
 from app.services import requests as svc
 
 router = APIRouter(tags=["requests"])
@@ -81,6 +81,17 @@ def transition_request(
     """Change the status. Illegal move -> 409 ILLEGAL_TRANSITION; role -> 403;
     missing reason/note -> 422; not the assigned technician -> 403."""
     req = lifecycle.transition(db, ctx, request_id, body)
+    return svc.request_detail(db, ctx, req)
+
+
+@router.post("/requests/{request_id}/feedback", response_model=s.RequestDetail, status_code=201)
+def rate_request(
+    request_id: uuid.UUID, body: s.FeedbackIn, ctx: CustomerCtx, db: DbSession
+) -> s.RequestDetail:
+    """Rate an own CLOSED request once (1-5, optional comment). Not closed -> 409
+    REQUEST_NOT_CLOSED; already rated -> 409 FEEDBACK_EXISTS. The rating can also be sent
+    with the close itself (`feedback` in the transition body)."""
+    req = feedback.rate(db, ctx, request_id, body)
     return svc.request_detail(db, ctx, req)
 
 

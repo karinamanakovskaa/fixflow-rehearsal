@@ -28,6 +28,7 @@ from app.services import events, files, notes, sla
 from app.services.assets import add_asset_history, get_visible_asset, get_visible_property
 from app.services.audit import record_audit
 from app.services.common import audit, count_and_page, escape_like, get_in_org, utcnow
+from app.services.feedback import feedback_of, feedback_out
 from app.services.lifecycle import allowed_actions
 from app.services.request_access import active_assignment, get_visible_request, visible_requests
 from app.services.timeline import build_timeline
@@ -402,6 +403,7 @@ def request_detail(db: Session, ctx: OrgContext, req: ServiceRequest) -> s.Reque
         created_at=req.created_at,
         updated_at=req.updated_at,
         attachments=files.list_request_files(db, ctx, req),
+        feedback=feedback_out(feedback_of(db, ctx.org_id, req.id)),
         allowed_actions=allowed_actions(db, ctx, req, assignment),
         timeline=build_timeline(db, ctx, req),
     )
