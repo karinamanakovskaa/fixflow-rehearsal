@@ -1,8 +1,9 @@
 """Request timeline (COMM-07): one chronological list built from the stored facts.
 
-Sources: status history (creation is its first row), triage audit events, notes and
-assignments. Estimates, materials, evidence and feedback join here in phases 5-6.
-A customer does not see internal notes or internal triage events (COMM-01).
+Sources: status history (creation is its first row, the completion note is part of the
+COMPLETED row), triage audit events, notes, assignments, estimate versions and material
+usage. Evidence files and feedback join here in phases 5b-6.
+A customer does not see internal notes, internal triage events or estimate drafts (COMM-01).
 """
 
 import uuid
@@ -13,9 +14,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.context import OrgContext
+from app.domain.money import format_kgs
 from app.models import (
     Assignment,
     AuditEvent,
+    Estimate,
+    InventoryItem,
+    MaterialUsage,
     OrganizationMembership,
     RequestStatusHistory,
     ServiceRequest,
@@ -23,7 +28,7 @@ from app.models import (
     User,
     WorkNote,
 )
-from app.models.enums import NoteVisibility, Role
+from app.models.enums import EstimateStatus, NoteVisibility, Role
 from app.schemas.requests import TimelineEntry
 
 TRIAGE_ACTIONS = ("request.triage_updated", "request.duplicate_marked")
@@ -126,6 +131,9 @@ def build_timeline(db: Session, ctx: OrgContext, req: ServiceRequest) -> list[Ti
             )
         )
 
+    raw.extend(_estimate_entries(db, ctx, req, is_customer=is_customer))
+    raw.extend(_material_entries(db, ctx, req))
+
     names = _names(db, {actor for _, _, actor, _, _ in raw if actor is not None})
     raw.sort(key=lambda item: item[0])
     return [
@@ -137,4 +145,88 @@ def build_timeline(db: Session, ctx: OrgContext, req: ServiceRequest) -> list[Ti
             details=details,
         )
         for at, kind, actor, summary, details in raw
+    ]
+
+
+Raw = tuple[datetime, str, uuid.UUID | None, str, dict[str, Any]]
+
+
+def _estimate_entries(
+    db: Session, ctx: OrgContext, req: ServiceRequest, *, is_customer: bool
+) -> list[Raw]:
+    """Estimate versions (EST-06): drafted (staff only), sent, decided, superseded."""
+    out: list[Raw] = []
+    estimates = db.scalars(
+        select(Estimate).where(
+            Estimate.organization_id == ctx.org_id, Estimate.request_id == req.id
+        )
+    ).all()
+    for e in estimates:
+        base = {"estimate_id": str(e.id), "version": e.version, "total": format_kgs(e.total_tyiyn)}
+        if not is_customer:
+            out.append(
+                (
+                    e.created_at,
+                    "ESTIMATE_DRAFTED",
+                    e.created_by_user_id,
+                    f"Estimate v{e.version} drafted",
+                    base,
+                )
+            )
+        if e.submitted_at is not None:
+            out.append(
+                (
+                    e.submitted_at,
+                    "ESTIMATE_SENT",
+                    e.created_by_user_id,
+                    f"Estimate v{e.version} sent for approval",
+                    base,
+                )
+            )
+        if e.decided_at is not None:
+            kind = (
+                "ESTIMATE_APPROVED" if e.status == EstimateStatus.APPROVED else "ESTIMATE_REJECTED"
+            )
+            details = {**base, "reason": e.rejection_reason} if e.rejection_reason else base
+            verb = "approved" if kind == "ESTIMATE_APPROVED" else "rejected"
+            out.append(
+                (e.decided_at, kind, e.decided_by_user_id, f"Estimate v{e.version} {verb}", details)
+            )
+        if e.status == EstimateStatus.SUPERSEDED and (
+            e.submitted_at is not None or not is_customer
+        ):
+            out.append(
+                (
+                    e.updated_at,
+                    "ESTIMATE_SUPERSEDED",
+                    None,
+                    f"Estimate v{e.version} superseded",
+                    base,
+                )
+            )
+    return out
+
+
+def _material_entries(db: Session, ctx: OrgContext, req: ServiceRequest) -> list[Raw]:
+    """Materials written off to the request (INV-03), with the price at the time of use."""
+    rows = db.execute(
+        select(MaterialUsage, InventoryItem)
+        .join(InventoryItem, InventoryItem.id == MaterialUsage.item_id)
+        .where(MaterialUsage.organization_id == ctx.org_id, MaterialUsage.request_id == req.id)
+    ).all()
+    return [
+        (
+            u.created_at,
+            "MATERIAL_USED",
+            u.created_by_user_id,
+            f"Used {u.quantity} {i.unit} of {i.name}",
+            {
+                "usage_id": str(u.id),
+                "item_code": i.code,
+                "quantity": u.quantity,
+                "unit_price": format_kgs(u.unit_price_tyiyn),
+                "total": format_kgs(u.total_tyiyn),
+            },
+        )
+        for u, i in rows
     ]

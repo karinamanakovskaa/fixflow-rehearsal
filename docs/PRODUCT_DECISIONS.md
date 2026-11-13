@@ -193,6 +193,95 @@ Dispatchers and admins see the day/week schedule of every technician; a technici
 their own (another technician's id → `404`); customers get `403`. Visits that ended without work
 (declined, unassigned, canceled) are hidden unless `include_ended=true`.
 
+### Reschedule needs a reason
+`POST /requests/{id}/assignment/reschedule` requires `reason` (3..1000 characters, `422`
+otherwise). The technician loses or changes a visit, so the reason is stored on the old
+assignment, in the status history and in the audit trail, like a decline or an unassignment.
+
+## Estimates, inventory, notes, idempotency (phase 5a)
+
+### Money and quantities
+All money is integer tyiyn (`BIGINT`), currency KGS, computed only by `domain/money.py` (written
+by the project author): labor = `minutes × rate / 60` rounded half up, line total =
+`quantity × unit price`, KGS text like `1 234,56 KGS`. API responses carry both the tyiyn number
+and a `*_display` string.
+
+Material **quantities are whole numbers in the item's base unit** (`pcs`, `m`, `l`, ...): an
+item that is used in fractions is stocked in a smaller unit (e.g. `cm` instead of `m`).
+*Why:* no floats anywhere (also not in stock levels), and `on_hand - q >= 0` stays exact under
+concurrency. *Trade-off:* the admin chooses a fine enough unit when creating the item.
+
+### Estimate versions
+- A request has at most one DRAFT and at most one *current sent* version
+  (`AWAITING_APPROVAL`, `APPROVED` or `REJECTED`), enforced by partial unique indexes.
+- Only a DRAFT can be edited (`PUT` replaces its content). Submitting makes it immutable; a
+  database trigger rejects content changes, deletes and backward status moves of sent versions.
+- A correction is a new DRAFT (next version number, `supersedes_id` = the current version). The
+  old version stays valid until the new one is **submitted**; then it becomes `SUPERSEDED` in
+  the same transaction. *Why:* the customer can still decide on the old version while the
+  dispatcher prepares the new one, and the "current version" is never empty by accident.
+- An approval belongs to its version only (EST-06): a newer submitted version needs a new
+  approval, even if the old one was approved.
+- No new versions on `COMPLETED`, `CLOSED` or `CANCELED` requests (`409 REQUEST_NOT_ESTIMABLE`).
+- An estimate can only be submitted for a request with a customer (PM requests without a
+  customer: `409 NO_CUSTOMER_TO_APPROVE`).
+
+### Withdrawing an estimate = SUPERSEDED without a successor
+EST-04 says a rejected estimate must be "replaced or withdrawn", but EST-02 lists no WITHDRAWN
+status. `POST /estimates/{id}/withdraw` (staff, reason required) moves a DRAFT,
+`AWAITING_APPROVAL` or `REJECTED` version to `SUPERSEDED`; the reason is in the audit trail.
+An `APPROVED` version cannot be withdrawn, only replaced by a new version.
+*Decided with the project author.*
+
+### Which estimate blocks the work start
+`ACCEPTED → IN_PROGRESS` is refused (`409 ESTIMATE_NOT_APPROVED`) while the current sent version
+is `AWAITING_APPROVAL` or `REJECTED`. No estimate, only a draft, or only withdrawn/superseded
+versions → work may start (EST-04: "without a sent estimate work can start"). The check runs
+under the request row lock, and `allowed_actions` hides the start in the same situation.
+
+### Who sees estimates
+Staff see every version including drafts. The customer of the request and its assigned
+technician see sent versions only (drafts are `404`). Only the request's customer decides;
+staff get `403`, other customers and other orgs `404`.
+
+### Final note on completion
+LIFE-05's final note is the `note` field of the `IN_PROGRESS → COMPLETED` transition, at least 20
+characters after trimming (`422 COMPLETION_NOTE_REQUIRED`). It is stored in the status history
+and shown in the timeline. *Why:* one command, which is simpler for the offline Android queue
+than "create a note first, then complete". *Decided with the project author.* The photo
+requirement arrives with file uploads (phase 5b).
+
+### Inventory
+Admins create and edit items and restock them; dispatchers and technicians read the item list
+(technicians only active items); customers get `403`. The stock level is never edited
+directly: it changes only through restocks (with a reason) and write-offs. The initial quantity
+of a new item is recorded as a restock "Initial stock". Deactivated items keep their history
+and cannot be written off.
+
+Only the technician holding the active assignment writes off materials, only while the request
+is `IN_PROGRESS`. The unit price is copied into the usage row at that moment; a later price
+change does not affect it. A write-off cannot be undone; a correction is a restock with a reason.
+
+### Notes
+Customers write public notes only; technicians and staff choose public or internal. Notes cannot
+be edited or deleted (no endpoint, plus a database trigger); a correction is a new note. No notes
+on `CLOSED` or `CANCELED` requests. Triage notes are internal notes of kind `TRIAGE` created by
+the same service.
+
+### One idempotency service for all retryable commands
+`services/idempotency.py` stores `(org, user, scope, key) → payload hash + original response`
+in `idempotency_keys`, in the same transaction as the command's effect:
+- same key + same payload → the stored original response; nothing runs again;
+- same key + different payload → `409 IDEMPOTENCY_KEY_REUSED`;
+- a PostgreSQL advisory lock on the key serializes parallel copies of one command (two API
+  workers, a double click, an offline replay);
+- only **successful** responses are stored: a refused command (409/422) can be retried after
+  the cause is fixed.
+
+Notes and material write-offs **require** `client_command_id` in the body (API-04). Assign,
+reschedule and estimate approve/reject accept an optional `Idempotency-Key` header. Keys are
+per user: another user cannot replay or read someone else's response.
+
 ## Android app (phase 1b)
 
 ### API address: build-time default, editable in the app

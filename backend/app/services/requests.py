@@ -2,12 +2,9 @@
 dispatcher triage (REQ-03). Status changes live in `services/lifecycle.py`.
 """
 
-import hashlib
-import json
 import uuid
 
 from sqlalchemy import Select, String, and_, case, cast, exists, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.context import OrgContext
@@ -23,11 +20,11 @@ from app.models import (
     ServiceRequest,
     TechnicianProfile,
     User,
-    WorkNote,
 )
 from app.models.enums import AssetStatus, NoteVisibility, Priority, RequestStatus
 from app.schemas import requests as s
 from app.schemas.common import Page, PageParams
+from app.services import notes
 from app.services.assets import add_asset_history, get_visible_asset, get_visible_property
 from app.services.common import audit, count_and_page, escape_like, get_in_org
 from app.services.lifecycle import allowed_actions
@@ -441,72 +438,17 @@ def mark_duplicate(
     return req
 
 
-def _note_out(note: WorkNote) -> s.NoteOut:
-    return s.NoteOut(
-        id=note.id,
-        request_id=note.request_id,
-        kind=note.kind,
-        visibility=NoteVisibility(note.visibility),
-        body=note.body,
-        author_user_id=note.author_user_id,
-        created_at=note.created_at,
-    )
-
-
-def _payload_hash(payload: dict[str, str]) -> str:
-    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
-
-
 def add_triage_note(
     db: Session, ctx: OrgContext, request_id: uuid.UUID, body: s.TriageNoteIn
 ) -> s.NoteOut:
     """Internal triage note. Idempotent by `client_command_id` (API-03):
     same id + same content -> the original note; same id + other content -> 409."""
-    req = get_visible_request(db, ctx, request_id)
-    payload_hash = _payload_hash(
-        {"request_id": str(req.id), "kind": "TRIAGE", "body": body.body, "author": str(ctx.user_id)}
-    )
-
-    def replay() -> s.NoteOut | None:
-        existing = db.scalar(
-            select(WorkNote).where(
-                WorkNote.organization_id == ctx.org_id,
-                WorkNote.client_command_id == body.client_command_id,
-            )
-        )
-        if existing is None:
-            return None
-        if existing.payload_hash != payload_hash:
-            raise ApiError(
-                409,
-                "IDEMPOTENCY_KEY_REUSED",
-                "This client_command_id was already used for a different note",
-            )
-        return _note_out(existing)
-
-    if (previous := replay()) is not None:
-        return previous
-    if lifecycle.is_final(req.status):
-        raise ApiError(409, "REQUEST_FINAL", f"A {req.status} request can no longer be changed")
-
-    note = WorkNote(
-        organization_id=ctx.org_id,
-        request_id=req.id,
-        author_user_id=ctx.user_id,
-        visibility=NoteVisibility.INTERNAL.value,
-        kind="TRIAGE",
+    return notes.add_note(
+        db,
+        ctx,
+        request_id,
         body=body.body,
+        visibility=NoteVisibility.INTERNAL,
         client_command_id=body.client_command_id,
-        payload_hash=payload_hash,
+        kind="TRIAGE",
     )
-    db.add(note)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        # A concurrent retry with the same id won the insert: answer like a replay.
-        db.rollback()
-        previous = replay()
-        if previous is None:
-            raise ApiError(409, "CONFLICT", "The note could not be saved") from exc
-        return previous
-    return _note_out(note)

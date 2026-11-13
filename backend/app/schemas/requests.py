@@ -99,7 +99,14 @@ class AllowedAction(BaseModel):
     """An action the *current* user may perform now (LIFE-09). The server re-checks."""
 
     action: Literal[
-        "transition", "assign", "reschedule", "triage", "mark_duplicate", "add_triage_note"
+        "transition",
+        "assign",
+        "reschedule",
+        "triage",
+        "mark_duplicate",
+        "add_triage_note",
+        "add_note",
+        "use_material",
     ]
     to_status: RequestStatus | None = None
     reason_required: bool = False
@@ -189,6 +196,19 @@ class TriageNoteIn(BaseModel):
     )
 
 
+class NoteIn(BaseModel):
+    """COMM-01/02: an immutable note. Customers may only add PUBLIC notes."""
+
+    model_config = _STRIP
+
+    body: str = Field(min_length=1, max_length=5000)
+    visibility: NoteVisibility = NoteVisibility.PUBLIC
+    client_command_id: uuid.UUID = Field(
+        description="Client-generated id (required). A retry with the same id and the same "
+        "content returns the original note; other content -> 409 IDEMPOTENCY_KEY_REUSED"
+    )
+
+
 class NoteOut(BaseModel):
     id: uuid.UUID
     request_id: uuid.UUID
@@ -196,6 +216,7 @@ class NoteOut(BaseModel):
     visibility: NoteVisibility
     body: str
     author_user_id: uuid.UUID
+    author_name: str | None = None
     created_at: datetime
 
 

@@ -31,6 +31,7 @@ from app.schemas.requests import AllowedAction, TransitionIn
 from app.services import notifications
 from app.services.assets import add_asset_history
 from app.services.common import audit, utcnow
+from app.services.estimates import start_blocked_by_estimate
 from app.services.request_access import (
     active_assignment,
     get_visible_request,
@@ -124,20 +125,36 @@ def actor_of(db: Session, ctx: OrgContext) -> Actor:
 # --- extension points of later phases -------------------------------------------------
 
 
-def _check_estimate_approved(db: Session, request: ServiceRequest) -> None:
-    """ACCEPTED -> IN_PROGRESS: work that needs an estimate cannot start before approval.
+COMPLETION_NOTE_MIN_LENGTH = 20
 
-    TODO(phase 5, EST): reject with 409 ESTIMATE_NOT_APPROVED when the request has an
-    estimate that is not APPROVED.
+
+def _check_estimate_approved(db: Session, request: ServiceRequest) -> None:
+    """ACCEPTED -> IN_PROGRESS: a sent estimate must be APPROVED first (EST-04).
+
+    No estimate, only a draft, or only withdrawn versions -> work may start.
     """
+    blocked = start_blocked_by_estimate(db, request)
+    if blocked is not None:
+        raise blocked
 
 
 def _check_completion_evidence(db: Session, request: ServiceRequest, body: TransitionIn) -> None:
     """IN_PROGRESS -> COMPLETED (LIFE-05).
 
-    TODO(phase 5): require a final note of at least 20 characters, at least one valid
-    photo and correctly recorded materials; reject with 422/409 otherwise.
+    - final note: the `note` of this transition, at least 20 characters (stored in the
+      status history and shown in the timeline);
+    - materials: every write-off already changed stock and created its usage row in one
+      transaction (`services/inventory.py`), so there is nothing half-recorded to check;
+    - TODO(phase 5b, COMM-05): at least one valid photo.
     """
+    if body.note is None or len(body.note) < COMPLETION_NOTE_MIN_LENGTH:
+        raise ApiError(
+            422,
+            "COMPLETION_NOTE_REQUIRED",
+            f"Completing a request needs a final note of at least "
+            f"{COMPLETION_NOTE_MIN_LENGTH} characters",
+            {"min_length": COMPLETION_NOTE_MIN_LENGTH},
+        )
 
 
 def _check_extra_conditions(
@@ -291,14 +308,29 @@ def allowed_actions(
     for target in lifecycle.transitions_from(req.status):
         if check_transition(actor, req.status, target, assignment) is not None:
             continue
+        if (req.status, target) == (
+            RequestStatus.ACCEPTED,
+            RequestStatus.IN_PROGRESS,
+        ) and start_blocked_by_estimate(db, req) is not None:
+            continue  # EST-04: same check as `_check_estimate_approved`
         actions.append(
             AllowedAction(
                 action="transition",
                 to_status=RequestStatus(target),
                 reason_required=rules.reason_required(req.status, target, ctx.role.value),
-                note_required=lifecycle.note_required(req.status, target),
+                note_required=lifecycle.note_required(req.status, target)
+                or target == RequestStatus.COMPLETED,
             )
         )
+    if not lifecycle.is_final(req.status):
+        actions.append(AllowedAction(action="add_note"))
+    if (
+        ctx.role is Role.TECHNICIAN
+        and req.status == RequestStatus.IN_PROGRESS
+        and assignment is not None
+        and assignment.technician_id == actor.technician_id
+    ):
+        actions.append(AllowedAction(action="use_material"))
     # Assignment commands (phase 4) use the same checks as `services/scheduling.py`.
     if (
         check_transition(
@@ -314,11 +346,7 @@ def allowed_actions(
     ):
         actions.append(
             AllowedAction(
-                action="reschedule",
-                to_status=RequestStatus.SCHEDULED,
-                reason_required=rules.reason_required(
-                    req.status, RequestStatus.TRIAGED, ctx.role.value
-                ),
+                action="reschedule", to_status=RequestStatus.SCHEDULED, reason_required=True
             )
         )
     if ctx.role in STAFF_ROLES and not lifecycle.is_final(req.status):

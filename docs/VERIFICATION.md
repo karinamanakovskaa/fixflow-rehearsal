@@ -307,3 +307,93 @@ assign 12-13: 201
   week Gulnara Technician   visits=0 time_off=0 conflicts=False
   week Timur Technician     visits=2 time_off=0 conflicts=False
 ```
+
+## Phase 5a — estimates, inventory, notes, idempotency (2026-11-13)
+
+### Automated
+
+```console
+$ cd backend && uv run ruff check . && uv run ruff format --check . && uv run ty check . && uv run pytest -q
+All checks passed!
+96 files already formatted
+All checks passed!
+687 passed, 1 warning in 199.20s (0:03:19)
+```
+
+New tests:
+
+- `tests/test_money.py` — the author's `money_draft.py` checks as pytest cases (KGS text, half-up
+  labor rounding, line totals, `ValueError` on bad input, results are `int`).
+- `tests/test_estimates_api.py` — totals in tyiyn + KGS text; negative/fractional values → 422;
+  staff-only creation; another org's stock item → 404; one draft at a time; submitted version
+  immutable through the API (409) **and** in the database (trigger: content update, line update,
+  delete, status back to DRAFT all fail); new version supersedes on submit; customers/technicians
+  never see drafts; decisions only by the request's customer (other customer / other org 404,
+  staff 403); reject needs a reason; decision audit with version; idempotent approve with
+  `Idempotency-Key`; work-start gate (draft does not block, waiting/rejected block, approve or
+  withdraw unblocks, approval does not carry over to v2); timeline entries.
+- `tests/test_estimate_concurrency.py` — approve and reject of one estimate from two threads, 5
+  rounds → always exactly one 200 + one 409 `ESTIMATE_NOT_AWAITING_APPROVAL`, one decision event;
+  double approve without a key → one 200, one audit event.
+- `tests/test_inventory_api.py` — item codes unique per org, roles, stock not editable via PATCH,
+  restock records reason/author/time, `CHECK (on_hand >= 0)` by direct SQL, low-stock list,
+  write-off: price snapshot survives a price change, only IN_PROGRESS, only the assigned
+  technician, insufficient stock → 409 with no change, integer qty > 0, required command id,
+  other org / inactive item → 404, retry does not write off twice, other payload → 409.
+- `tests/test_inventory_concurrency.py` — stock 2, two technicians on two requests write off 2 at
+  the same moment, 5 rounds → exactly one 201, one 409 `INSUFFICIENT_STOCK`, on hand 0, one usage
+  row; two parallel replays of one command → both 201 with the same usage, stock reduced once.
+- `tests/test_notes_api.py` — public/internal visibility (customer never gets internal notes, also
+  not in the timeline), author/time fields, customer cannot write internal, unassigned technician /
+  other customer / other org → 404, no notes on CLOSED/CANCELED, validation, idempotent replay and
+  409 for other content or another user, no edit/delete endpoints + DB trigger.
+- `tests/test_idempotency.py` — assign retried with the same key → same 201 body, one assignment;
+  without a key → 409, still one assignment; same key + other technician → 409; a refused command
+  is not remembered; the key works from a fresh client/session and is stored per user + scope;
+  idempotent reschedule; invalid key header → 422.
+- Added to existing files: `test_completion_needs_a_final_note_of_20_characters`,
+  `test_reschedule_needs_a_reason`. Existing tests that complete a request now send a valid
+  final note (`FINAL_NOTE`), the reschedule helper sends a reason by default, and the
+  allowed-actions test expects the new `add_note` action.
+
+Mutation check: with `on_hand >= :q` removed from the write-off `UPDATE` the inventory race test
+fails; with `status = 'AWAITING_APPROVAL'` removed from the decision `UPDATE` both estimate race
+tests fail. After restoring the conditions all four pass.
+
+### Migration
+
+On the test database: `alembic check` → "No new upgrade operations detected";
+`downgrade 0004_phase4_scheduling` → `upgrade head` → `0005_phase5a_estimates_notes (head)`. The
+rebuilt backend container reports `0005_phase5a_estimates_notes (head)`.
+
+### Manual check on the compose stack (demo users)
+
+A script with `httpx` against `http://localhost:8000` (customer.a files a request, dispatcher
+triages and assigns the first eligible technician for 2026-11-19 10:00–11:00 Asia/Bishkek):
+
+```console
+technician: Gulnara Technician
+assign: 201 retry same key: 201 same body: True
+create item: 201 {'code': 'FLT-76A57E', 'on_hand': 2, 'unit_price_display': '450,00 KGS'}
+create estimate: 201 {'version': 1, 'status': 'DRAFT', 'labor_total_display': '1 800,00 KGS', 'materials_total_display': '450,00 KGS', 'total_display': '2 250,00 KGS'}
+submit: 200 {'status': 'AWAITING_APPROVAL'}
+put after submit: 409 ESTIMATE_IMMUTABLE {'status': 'AWAITING_APPROVAL', 'version': 1}
+accept: 200 {'status': 'ACCEPTED'}
+start before approval: 409 ESTIMATE_NOT_APPROVED {'estimate_id': '174c9125-…', 'version': 1, 'status': 'AWAITING_APPROVAL'}
+approve: 200 {'status': 'APPROVED', 'decided_by_name': 'Kanykei Customer'}
+approve retry same key: 200 same body: True
+reject with same key: 409 IDEMPOTENCY_KEY_REUSED {'scope': 'estimate.decision'}
+start after approval: 200 {'status': 'IN_PROGRESS'}
+write off 2: 201 {'quantity': 2, 'total_display': '900,00 KGS', 'on_hand_after': 0}
+write-off replay: 201 same id: True
+write off 1 more: 409 INSUFFICIENT_STOCK {'requested': 1, 'on_hand': 0}
+same id, other qty: 409 IDEMPOTENCY_KEY_REUSED {'scope': 'material.use'}
+low stock: [('FLT-76A57E', 0, True)]
+tech public note: 201 {'visibility': 'PUBLIC', 'author_name': 'Gulnara Technician'}
+dispatcher internal note: 201 {'visibility': 'INTERNAL'}
+customer internal note: 403 INTERNAL_NOTE_FORBIDDEN
+notes seen by customer: 1 by dispatcher: 2
+complete, short note: 422 COMPLETION_NOTE_REQUIRED {'min_length': 20}
+complete: 200 {'status': 'COMPLETED'}
+customer timeline: ['CREATED', 'STATUS_CHANGED', 'STATUS_CHANGED', 'ASSIGNED', 'ESTIMATE_SENT', 'STATUS_CHANGED', 'ESTIMATE_APPROVED', 'STATUS_CHANGED', 'MATERIAL_USED', 'NOTE', 'STATUS_CHANGED']
+```

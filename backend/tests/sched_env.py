@@ -77,8 +77,9 @@ class Sched:
         end: str,
         *,
         day: int = 0,
-        reason: str | None = None,
+        reason: str | None = "Visit moved by the dispatcher",
     ) -> Response:
+        """`reason=None` sends no reason at all (the API must refuse it with 422)."""
         start_at, end_at = self.slot(start, end, day)
         body: dict[str, object] = {
             "technician_id": str(tech.id),

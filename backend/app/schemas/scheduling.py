@@ -9,13 +9,6 @@ from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_val
 from app.models.enums import RequestStatus
 
 
-def _blank_to_none(value: str | None) -> str | None:
-    if value is None:
-        return None
-    value = value.strip()
-    return value or None
-
-
 class AssignIn(BaseModel):
     """TRIAGED -> SCHEDULED: the visit [start_at, end_at) in UTC (any offset is accepted
     and converted; a time without an offset is rejected with 422)."""
@@ -26,11 +19,15 @@ class AssignIn(BaseModel):
 
 
 class RescheduleIn(AssignIn):
-    """Move the visit to another time and/or technician (SCHEDULED or ACCEPTED)."""
+    """Move the visit to another time and/or technician (SCHEDULED or ACCEPTED).
+    The reason is mandatory: it is shown to the technician and kept in history."""
 
-    reason: str | None = Field(default=None, max_length=1000)
+    reason: str = Field(min_length=3, max_length=1000)
 
-    _clean = field_validator("reason")(_blank_to_none)
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _strip(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
 
 class Rejection(BaseModel):

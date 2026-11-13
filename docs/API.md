@@ -115,12 +115,16 @@ customer (own active properties and their assets). Technician: `403` on these li
 | POST | `/requests/{id}/transitions` | by the transition table | `{to_status, reason?, note?, expected_status?}`; see the error codes below |
 | PATCH | `/requests/{id}/triage` | DISPATCHER/ADMIN | `{category_id?, priority?, reason}` |
 | POST | `/requests/{id}/duplicate` | DISPATCHER/ADMIN | `{duplicate_of_id, reason?}`; self → `422`, cycle → `409 DUPLICATE_CYCLE` |
-| POST | `/requests/{id}/triage-notes` | DISPATCHER/ADMIN | `{body, client_command_id}`; internal note; same id + same body → same note, other body → `409 IDEMPOTENCY_KEY_REUSED` |
+| POST | `/requests/{id}/triage-notes` | DISPATCHER/ADMIN | `{body, client_command_id}`; internal note of kind `TRIAGE`; idempotent like `/notes` |
+| POST | `/requests/{id}/notes` | anyone who sees the request | `{body 1–5000, visibility PUBLIC\|INTERNAL, client_command_id}` → `201`; customer + INTERNAL → `403 INTERNAL_NOTE_FORBIDDEN`; CLOSED/CANCELED → `409 REQUEST_FINAL`; idempotent (see below) |
+| GET | `/requests/{id}/notes` | anyone who sees the request | oldest first; customers get PUBLIC notes only. Notes have no edit/delete endpoints |
 
 Transition errors: `409 ILLEGAL_TRANSITION` (not in the table), `409 USE_ASSIGNMENT_ENDPOINT`
 (`→ SCHEDULED`, use `POST /requests/{id}/assignment`), `409 STATUS_CHANGED` (stale `expected_status`), `403
 TRANSITION_FORBIDDEN_FOR_ROLE`, `403 NOT_ASSIGNED_TECHNICIAN`, `404 REQUEST_NOT_FOUND`, `422
-REASON_REQUIRED`, `422 NOTE_REQUIRED`.
+REASON_REQUIRED`, `422 NOTE_REQUIRED`, `409 ESTIMATE_NOT_APPROVED` (`ACCEPTED → IN_PROGRESS` while
+the current sent estimate is waiting or rejected), `422 COMPLETION_NOTE_REQUIRED` (`→ COMPLETED`
+needs `note` of at least 20 characters).
 
 ```console
 $ curl -s -X POST localhost:8000/api/v1/requests/$RID/transitions -H "Authorization: Bearer $DISPATCHER" \
@@ -134,8 +138,8 @@ $ curl -s -X POST localhost:8000/api/v1/requests/$RID/transitions -H "Authorizat
 | Method | Path | Who | Notes |
 |---|---|---|---|
 | GET | `/requests/{id}/candidates` | DISPATCHER/ADMIN | `start_at`, `end_at` (both or neither), `eligible_only`, `limit`/`offset`. Every technician with `skill_names`, `missing_skills`, `eligible`, `rejections[]`, `load` (visits/minutes on the local day and week). Eligible first, then least loaded |
-| POST | `/requests/{id}/assignment` | DISPATCHER/ADMIN | `{technician_id, start_at, end_at}` → `201` request details; TRIAGED → SCHEDULED + assignment in one transaction |
-| POST | `/requests/{id}/assignment/reschedule` | DISPATCHER/ADMIN | `{technician_id, start_at, end_at, reason?}`; SCHEDULED/ACCEPTED only; old assignment → UNASSIGNED, history `→ TRIAGED → SCHEDULED`, new assignment |
+| POST | `/requests/{id}/assignment` | DISPATCHER/ADMIN | `{technician_id, start_at, end_at}` → `201` request details; TRIAGED → SCHEDULED + assignment in one transaction; optional `Idempotency-Key` |
+| POST | `/requests/{id}/assignment/reschedule` | DISPATCHER/ADMIN | `{technician_id, start_at, end_at, reason}` (reason 3–1000, required); SCHEDULED/ACCEPTED only; old assignment → UNASSIGNED, history `→ TRIAGED → SCHEDULED`, new assignment; optional `Idempotency-Key` |
 | GET | `/schedule` | staff; TECHNICIAN (own only) | `date` (local), `view=day\|week` (Monday–Sunday), `technician_id?`, `include_ended?`. Per technician: availability windows, time off, visits with `conflicts` |
 
 Unassign and decline are transitions: `POST /requests/{id}/transitions {"to_status": "TRIAGED"}`
@@ -171,6 +175,86 @@ $ curl -s -X POST localhost:8000/api/v1/requests/$RID2/assignment -H "Authorizat
     -d '{"technician_id":"'$TECH_A'","start_at":"2026-11-17T11:30:00+06:00","end_at":"2026-11-17T12:30:00+06:00"}'
 {"error":{"code":"ASSIGNMENT_CONFLICT","message":"The technician already has a visit at this time",
  "details":{"rejections":[{"code":"OVERLAPS_ASSIGNMENT",...}]},"request_id":"..."}}
+```
+
+## Idempotent commands (phase 5a)
+
+A client gives a retryable command a stable id. The server stores the id with a hash of the
+command and the original response **in PostgreSQL**, in the same transaction as the effect, so
+the protection survives restarts and works across API workers:
+
+- same id + same command → the original response again (same status, same body), no new effect;
+- same id + different command → `409 IDEMPOTENCY_KEY_REUSED`;
+- refused commands (409/422) are not stored: after fixing the cause the same id can succeed.
+
+| Command | How the id is sent |
+|---|---|
+| `POST /requests/{id}/notes`, `POST /requests/{id}/triage-notes` | body `client_command_id` (UUID, **required**) |
+| `POST /requests/{id}/materials` | body `client_command_id` (UUID, **required**) |
+| `POST /requests/{id}/assignment`, `.../assignment/reschedule` | header `Idempotency-Key` (optional, 8–128 chars `[A-Za-z0-9_.:-]`) |
+| `POST /estimates/{id}/approve`, `/reject` | header `Idempotency-Key` (optional) |
+
+Ids are scoped per organization, user and command type. PM generation (phase 6) uses a database
+unique constraint instead.
+
+## Estimates (phase 5a)
+
+Money is integer tyiyn (1 KGS = 100 tyiyn); every amount also has a `*_display` text in KGS.
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/requests/{id}/estimates` | anyone who sees the request | all versions, newest first; customers and technicians do not see DRAFTs |
+| POST | `/requests/{id}/estimates` | DISPATCHER/ADMIN | `{labor_minutes ≥ 0, labor_rate_tyiyn_per_hour ≥ 0, lines: [{inventory_item_id?, description, quantity > 0 (integer), unit_price_tyiyn ≥ 0}]}` → `201` DRAFT with the next version; `409 DRAFT_EXISTS`, `409 REQUEST_NOT_ESTIMABLE` (COMPLETED/CLOSED/CANCELED), `404 INVENTORY_ITEM_NOT_FOUND` |
+| GET | `/estimates/{id}` | as above | one version with lines, totals, `decided_by_name`, `decided_at`, `rejection_reason` |
+| PUT | `/estimates/{id}` | DISPATCHER/ADMIN | replace a DRAFT's content; sent → `409 ESTIMATE_IMMUTABLE` |
+| POST | `/estimates/{id}/submit` | DISPATCHER/ADMIN | DRAFT → AWAITING_APPROVAL; the previous current version → SUPERSEDED; `409 ESTIMATE_NOT_DRAFT`, `409 NO_CUSTOMER_TO_APPROVE` |
+| POST | `/estimates/{id}/withdraw` | DISPATCHER/ADMIN | `{reason}`; DRAFT/AWAITING_APPROVAL/REJECTED → SUPERSEDED; `409 ESTIMATE_NOT_WITHDRAWABLE` |
+| POST | `/estimates/{id}/approve` | the request's CUSTOMER | AWAITING_APPROVAL → APPROVED; already decided/superseded → `409 ESTIMATE_NOT_AWAITING_APPROVAL` |
+| POST | `/estimates/{id}/reject` | the request's CUSTOMER | `{reason 3–1000}` → REJECTED |
+
+Two decisions at the same moment: exactly one wins, the other gets `409`.
+Start of work (`ACCEPTED → IN_PROGRESS`) is refused with `409 ESTIMATE_NOT_APPROVED` while the
+current sent version waits or was rejected.
+
+```console
+POST /requests/$RID/estimates  {"labor_minutes":90,"labor_rate_tyiyn_per_hour":120000,
+     "lines":[{"inventory_item_id":"$ITEM","description":"Tap cartridge 35 mm","quantity":1,"unit_price_tyiyn":45000}]}
+201 {"version":1,"status":"DRAFT","labor_total_display":"1 800,00 KGS",
+     "materials_total_display":"450,00 KGS","total_display":"2 250,00 KGS",...}
+PUT  /estimates/$EST  (after submit)
+409 {"error":{"code":"ESTIMATE_IMMUTABLE","details":{"status":"AWAITING_APPROVAL","version":1},...}}
+POST /requests/$RID/transitions {"to_status":"IN_PROGRESS"}   (technician, before approval)
+409 {"error":{"code":"ESTIMATE_NOT_APPROVED","details":{"estimate_id":"...","version":1,"status":"AWAITING_APPROVAL"},...}}
+POST /estimates/$EST/approve   Idempotency-Key: approve-1   (sent twice)
+200 {"status":"APPROVED","decided_by_name":"Kanykei Customer",...}   (both times, same body)
+POST /estimates/$EST/reject    Idempotency-Key: approve-1   {"reason":"Too expensive"}
+409 {"error":{"code":"IDEMPOTENCY_KEY_REUSED","details":{"scope":"estimate.decision"},...}}
+```
+
+## Inventory (phase 5a)
+
+Quantities are integers in the item's base unit (`pcs`, `m`, `l`, ...).
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/inventory/items` | DISPATCHER/ADMIN/TECHNICIAN | `low_stock=true` (on hand ≤ reorder threshold), `q` (code/name), `include_inactive` (staff); every item has `is_low_stock` |
+| POST | `/inventory/items` | ADMIN | `{code, name, unit, unit_price_tyiyn, reorder_threshold?, initial_quantity?}`; code unique per org → `409 ITEM_CODE_TAKEN`; initial quantity is recorded as a restock |
+| GET | `/inventory/items/{id}` | DISPATCHER/ADMIN/TECHNICIAN | another org → `404` |
+| PATCH | `/inventory/items/{id}` | ADMIN | `name`, `unit`, `reorder_threshold`, `unit_price_tyiyn`, `is_active`; the stock level is not editable |
+| POST | `/inventory/items/{id}/restocks` | ADMIN | `{quantity > 0, reason}` → `201` with `on_hand_after` |
+| GET | `/inventory/items/{id}/restocks` | DISPATCHER/ADMIN/TECHNICIAN | newest first: quantity, reason, author, time |
+| POST | `/requests/{id}/materials` | assigned TECHNICIAN | `{item_id, quantity > 0, client_command_id}` → `201` usage with the unit price snapshot and `on_hand_after`; request not IN_PROGRESS → `409 REQUEST_NOT_IN_PROGRESS`; not enough stock → `409 INSUFFICIENT_STOCK` (nothing changes) |
+| GET | `/requests/{id}/materials` | anyone who sees the request | materials used, with the price at the time of use |
+
+```console
+POST /requests/$RID/materials {"item_id":"$ITEM","quantity":2,"client_command_id":"$CMD"}
+201 {"quantity":2,"total_display":"900,00 KGS","on_hand_after":0,...}
+POST /requests/$RID/materials {"item_id":"$ITEM","quantity":2,"client_command_id":"$CMD"}   (offline replay)
+201 (same usage id, stock unchanged)
+POST /requests/$RID/materials {"item_id":"$ITEM","quantity":1,"client_command_id":"<new>"}
+409 {"error":{"code":"INSUFFICIENT_STOCK","details":{"requested":1,"on_hand":0},...}}
+POST /requests/$RID/materials {"item_id":"$ITEM","quantity":1,"client_command_id":"$CMD"}
+409 {"error":{"code":"IDEMPOTENCY_KEY_REUSED","details":{"scope":"material.use"},...}}
 ```
 
 ## Health

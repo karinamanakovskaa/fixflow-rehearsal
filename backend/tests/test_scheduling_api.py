@@ -10,7 +10,7 @@ from sqlalchemy import select
 from app.models import Assignment, AuditEvent, RequestStatusHistory, ServiceRequest
 from app.models.enums import Role
 from tests.factories import add_member, make_user, membership_of, technician_of
-from tests.request_env import Env
+from tests.request_env import FINAL_NOTE, Env
 from tests.sched_env import Sched
 
 
@@ -417,7 +417,8 @@ def test_completed_and_canceled_visits_are_kept(sched: Sched) -> None:
     done, canceled = sched.triaged("Done leaking tap"), sched.triaged("Canceled leaking tap")
     assert sched.assign(done, env.tech_a, "09:00", "10:00").status_code == 201
     for to in ("ACCEPTED", "IN_PROGRESS", "COMPLETED"):
-        assert env.move(done.id, env.technician, to).status_code == 200
+        note = FINAL_NOTE if to == "COMPLETED" else None
+        assert env.move(done.id, env.technician, to, note=note).status_code == 200
     assert sched.assign(canceled, env.tech_a, "11:00", "12:00").status_code == 201
     assert env.move(canceled.id, env.dispatcher, "CANCELED", reason="Duplicate").status_code == 200
     assert [a.status for a in _assignments(env, done)] == ["COMPLETED"]
@@ -668,3 +669,17 @@ def test_time_off_list_validate_and_delete(sched: Sched) -> None:
     assert env.get(url, env.admin).json()["total"] == 0
     actions = set(env.db.scalars(select(AuditEvent.action)))
     assert {"technician.time_off_added", "technician.time_off_removed"} <= actions
+
+
+def test_reschedule_needs_a_reason(sched: Sched) -> None:
+    env = sched.env
+    req = sched.triaged()
+    assert sched.assign(req, env.tech_a, "11:00", "12:00").status_code == 201
+    for reason in (None, "", "  "):
+        resp = sched.reschedule(req, env.tech_a, "14:00", "15:00", reason=reason)
+        assert resp.status_code == 422, reason
+    [a] = _assignments(env, req)
+    assert (a.status, a.start_at) == ("SCHEDULED", sched.at("11:00"))
+    offered = env.get(f"/requests/{req.id}", env.dispatcher).json()["allowed_actions"]
+    reschedule = next(a for a in offered if a["action"] == "reschedule")
+    assert reschedule["reason_required"] is True

@@ -39,6 +39,8 @@ from tests.factories import (
 )
 
 API = "/api/v1"
+# LIFE-05: completing a request needs a final note of at least 20 characters.
+FINAL_NOTE = "Replaced the valve, tested for leaks: OK"
 
 
 @dataclass

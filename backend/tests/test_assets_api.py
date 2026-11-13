@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.models import AssetServiceHistory, AuditEvent, MaintenancePlan
 from tests.factories import make_assignment, membership_of
-from tests.request_env import Env
+from tests.request_env import FINAL_NOTE, Env
 
 
 def _asset_body(env: Env, **overrides: object) -> dict[str, object]:
@@ -148,7 +148,7 @@ def test_asset_page_shows_open_work_last_service_and_next_plan(env: Env) -> None
     open_req = env.request("TRIAGED", title="Noise from compressor", asset=env.asset_a)
     done = env.request("IN_PROGRESS", title="Annual cleaning", asset=env.asset_a)
     make_assignment(env.db, done, env.tech_a, env.w.dispatcher_a, status="IN_PROGRESS")
-    assert env.move(done.id, env.technician, "COMPLETED").status_code == 200
+    assert env.move(done.id, env.technician, "COMPLETED", note=FINAL_NOTE).status_code == 200
     today = date.today()
     env.db.add(
         MaintenancePlan(

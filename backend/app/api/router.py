@@ -2,7 +2,17 @@
 
 from fastapi import APIRouter
 
-from app.api import admin, assets, auth, health, properties, requests, scheduling
+from app.api import (
+    admin,
+    assets,
+    auth,
+    estimates,
+    health,
+    inventory,
+    properties,
+    requests,
+    scheduling,
+)
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health.router)
@@ -12,3 +22,5 @@ api_router.include_router(properties.router)
 api_router.include_router(assets.router)
 api_router.include_router(requests.router)
 api_router.include_router(scheduling.router)
+api_router.include_router(estimates.router)
+api_router.include_router(inventory.router)

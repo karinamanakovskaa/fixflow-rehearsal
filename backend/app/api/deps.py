@@ -154,3 +154,27 @@ CustomerCtx = Annotated[OrgContext, Depends(require_roles(Role.CUSTOMER))]
 ScheduleCtx = Annotated[
     OrgContext, Depends(require_roles(Role.DISPATCHER, Role.ADMIN, Role.TECHNICIAN))
 ]
+# Inventory items: staff manage/read, technicians read (to pick materials); customers 403.
+InventoryReadCtx = Annotated[
+    OrgContext, Depends(require_roles(Role.DISPATCHER, Role.ADMIN, Role.TECHNICIAN))
+]
+TechnicianCtx = Annotated[OrgContext, Depends(require_roles(Role.TECHNICIAN))]
+
+
+def idempotency_key(
+    key: Annotated[
+        str | None,
+        Header(
+            alias="Idempotency-Key",
+            min_length=8,
+            max_length=128,
+            pattern=r"^[A-Za-z0-9_.:-]+$",
+            description="Optional client command id. A retry with the same key and the same "
+            "body returns the original response; another body -> 409 IDEMPOTENCY_KEY_REUSED.",
+        ),
+    ] = None,
+) -> str | None:
+    return key
+
+
+IdempotencyKeyHeader = Annotated[str | None, Depends(idempotency_key)]

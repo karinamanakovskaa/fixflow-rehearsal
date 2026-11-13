@@ -11,11 +11,10 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query
 from pydantic import AwareDatetime
 
-from app.api.deps import DbSession, ScheduleCtx, StaffCtx
+from app.api.deps import DbSession, IdempotencyKeyHeader, ScheduleCtx, StaffCtx
 from app.schemas import scheduling as s
 from app.schemas.common import Page, PageParams, page_params
 from app.schemas.requests import RequestDetail
-from app.services import requests as request_svc
 from app.services import scheduling as svc
 
 router = APIRouter(tags=["scheduling"])
@@ -46,20 +45,30 @@ def list_candidates(
 
 
 @router.post("/requests/{request_id}/assignment", response_model=RequestDetail, status_code=201)
-def assign(request_id: uuid.UUID, body: s.AssignIn, ctx: StaffCtx, db: DbSession) -> RequestDetail:
+def assign(
+    request_id: uuid.UUID,
+    body: s.AssignIn,
+    ctx: StaffCtx,
+    db: DbSession,
+    key: IdempotencyKeyHeader,
+) -> RequestDetail:
     """Assign a technician: TRIAGED -> SCHEDULED. Refused slot -> 422 (bad time) or
-    409 (`ASSIGNMENT_REJECTED` with reasons, `ASSIGNMENT_CONFLICT` on overlap)."""
-    req = svc.assign(db, ctx, request_id, body)
-    return request_svc.request_detail(db, ctx, req)
+    409 (`ASSIGNMENT_REJECTED` with reasons, `ASSIGNMENT_CONFLICT` on overlap).
+    Idempotent with the optional `Idempotency-Key` header."""
+    return svc.assign(db, ctx, request_id, body, key)
 
 
 @router.post("/requests/{request_id}/assignment/reschedule", response_model=RequestDetail)
 def reschedule(
-    request_id: uuid.UUID, body: s.RescheduleIn, ctx: StaffCtx, db: DbSession
+    request_id: uuid.UUID,
+    body: s.RescheduleIn,
+    ctx: StaffCtx,
+    db: DbSession,
+    key: IdempotencyKeyHeader,
 ) -> RequestDetail:
-    """Move a visit that has not started to another time and/or technician."""
-    req = svc.reschedule(db, ctx, request_id, body)
-    return request_svc.request_detail(db, ctx, req)
+    """Move a visit that has not started to another time and/or technician.
+    `reason` is required. Idempotent with the optional `Idempotency-Key` header."""
+    return svc.reschedule(db, ctx, request_id, body, key)
 
 
 @router.get("/schedule", response_model=s.ScheduleOut)

@@ -13,7 +13,7 @@ from app.domain.lifecycle_rules import ALLOWED_TRANSITIONS
 from app.models import Assignment, AuditEvent, RequestStatusHistory, ServiceRequest
 from app.models.enums import RequestStatus, Role
 from tests.factories import make_assignment
-from tests.request_env import Env
+from tests.request_env import FINAL_NOTE, Env
 
 STATUSES = [s.value for s in RequestStatus]
 
@@ -269,7 +269,7 @@ def test_assignment_follows_the_work(env: Env) -> None:
         ("IN_PROGRESS", {}, "IN_PROGRESS"),
         ("BLOCKED", {"reason": "No access to the roof"}, "BLOCKED"),
         ("IN_PROGRESS", {"note": "Got the key from security"}, "IN_PROGRESS"),
-        ("COMPLETED", {}, "COMPLETED"),
+        ("COMPLETED", {"note": FINAL_NOTE}, "COMPLETED"),
     ]
     for to_status, body, assignment_status in steps:
         resp = env.move(req.id, env.technician, to_status, **body)
@@ -292,3 +292,23 @@ def test_expected_status_guards_against_stale_clients(env: Env) -> None:
 def test_unknown_status_value_is_422(env: Env) -> None:
     req = env.request("SUBMITTED")
     assert env.move(req.id, env.admin, "DONE").status_code == 422
+
+
+# --- LIFE-05: final note --------------------------------------------------------------------
+
+
+def test_completion_needs_a_final_note_of_20_characters(env: Env) -> None:
+    req = env.request("IN_PROGRESS")
+    make_assignment(env.db, req, env.tech_a, env.w.dispatcher_a, status="IN_PROGRESS")
+    data = env.get(f"/requests/{req.id}", env.technician).json()
+    complete = next(a for a in data["allowed_actions"] if a["to_status"] == "COMPLETED")
+    assert complete["note_required"] is True
+    for note in (None, "Done", "x" * 19, "   " + "y" * 18 + "   "):
+        resp = env.move(req.id, env.technician, "COMPLETED", note=note)
+        assert resp.status_code == 422, note
+        assert resp.json()["error"]["code"] == "COMPLETION_NOTE_REQUIRED"
+    resp = env.move(req.id, env.technician, "COMPLETED", note="z" * 20)
+    assert resp.status_code == 200, resp.text
+    timeline = env.get(f"/requests/{req.id}", env.customer).json()["timeline"]
+    done = [e for e in timeline if e["details"].get("to_status") == "COMPLETED"]
+    assert done[0]["details"]["note"] == "z" * 20

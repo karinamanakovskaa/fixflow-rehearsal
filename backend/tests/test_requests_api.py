@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.models import AuditEvent, RequestStatusHistory, ServiceRequest
 from tests.factories import make_assignment, make_category, make_request
-from tests.request_env import Env
+from tests.request_env import FINAL_NOTE, Env
 
 
 def _body(env: Env, **overrides: object) -> dict[str, object]:
@@ -372,7 +372,7 @@ def _actions(data: dict) -> set[tuple[str, str | None]]:
 def test_allowed_actions_depend_on_role_and_ownership(env: Env) -> None:
     req = env.request("SUBMITTED")
     customer = _actions(env.get(f"/requests/{req.id}", env.customer).json())
-    assert customer == {("transition", "CANCELED")}
+    assert customer == {("transition", "CANCELED"), ("add_note", None)}
     staff = _actions(env.get(f"/requests/{req.id}", env.dispatcher).json())
     assert staff == {
         ("transition", "TRIAGED"),
@@ -380,6 +380,7 @@ def test_allowed_actions_depend_on_role_and_ownership(env: Env) -> None:
         ("triage", None),
         ("mark_duplicate", None),
         ("add_triage_note", None),
+        ("add_note", None),
     }
     cancel = next(
         a
@@ -391,7 +392,7 @@ def test_allowed_actions_depend_on_role_and_ownership(env: Env) -> None:
     scheduled = env.request("SCHEDULED")
     make_assignment(env.db, scheduled, env.tech_a, env.w.dispatcher_a)
     tech = _actions(env.get(f"/requests/{scheduled.id}", env.technician).json())
-    assert tech == {("transition", "ACCEPTED"), ("transition", "TRIAGED")}
+    assert tech == {("transition", "ACCEPTED"), ("transition", "TRIAGED"), ("add_note", None)}
     # SCHEDULED is never offered as a plain transition.
     staff_triaged = _actions(env.get(f"/requests/{env.request('TRIAGED').id}", env.admin).json())
     assert ("transition", "SCHEDULED") not in staff_triaged
@@ -413,7 +414,7 @@ def test_every_offered_action_is_accepted_by_the_server(env: Env) -> None:
         if offered[target]["reason_required"]:
             body["reason"] = "Needed by the rules"
         if offered[target]["note_required"]:
-            body["note"] = "Resolved"
+            body["note"] = FINAL_NOTE
         assert env.move(req.id, env.technician, target, **body).status_code == 200
 
 

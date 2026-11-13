@@ -308,6 +308,20 @@ class Estimate(OrgScopedMixin, Base):
         CheckConstraint(
             "total_tyiyn = labor_total_tyiyn + materials_total_tyiyn", name="total_is_sum"
         ),
+        # One draft and one "current sent" version per request (migration 0005). The
+        # trigger `estimates_guard_sent` (0005) makes a submitted estimate immutable.
+        Index(
+            "uq_estimates_one_draft_per_request",
+            "request_id",
+            unique=True,
+            postgresql_where=text("status = 'DRAFT'"),
+        ),
+        Index(
+            "uq_estimates_one_current_per_request",
+            "request_id",
+            unique=True,
+            postgresql_where=text("status IN ('AWAITING_APPROVAL', 'APPROVED', 'REJECTED')"),
+        ),
     )
 
 

@@ -49,8 +49,8 @@ from app.models import (
 from app.models.enums import AssignmentStatus, RequestStatus, Role
 from app.schemas import scheduling as s
 from app.schemas.common import Page, PageParams
-from app.schemas.requests import TransitionIn
-from app.services import notifications
+from app.schemas.requests import RequestDetail, TransitionIn
+from app.services import idempotency, notifications
 from app.services.common import audit, utcnow
 from app.services.lifecycle import actor_of, apply_transition, check_transition
 from app.services.request_access import (
@@ -58,6 +58,7 @@ from app.services.request_access import (
     get_visible_request,
     technician_profile_id,
 )
+from app.services.requests import request_detail
 
 MIN_VISIT = timedelta(minutes=30)
 EXCLUDE_CONSTRAINT = "ex_assignments_no_overlap"
@@ -378,53 +379,101 @@ def _snapshot(a: Assignment) -> dict[str, object]:
 # --- commands ----------------------------------------------------------------------------
 
 
-def assign(db: Session, ctx: OrgContext, request_id: uuid.UUID, body: s.AssignIn) -> ServiceRequest:
-    """TRIAGED -> SCHEDULED together with a new assignment (LIFE-02, SCHED-02..05)."""
-    req = get_visible_request(db, ctx, request_id, lock=True)
-    _check_can_schedule(db, ctx, req)
-    assignment = _schedule(db, ctx, req, body)
-    audit(db, ctx, "assignment.created", "assignment", assignment.id, None, _snapshot(assignment))
-    notifications.assignment_event(db, ctx, "assignment.created", req, assignment)
-    _commit(db)
-    return req
+def _idem_payload(request_id: uuid.UUID, body: s.AssignIn) -> dict[str, object]:
+    return {"request_id": request_id, **body.model_dump(mode="json")}
+
+
+def assign(
+    db: Session,
+    ctx: OrgContext,
+    request_id: uuid.UUID,
+    body: s.AssignIn,
+    idempotency_key: str | None = None,
+) -> RequestDetail:
+    """TRIAGED -> SCHEDULED together with a new assignment (LIFE-02, SCHED-02..05).
+
+    With an `Idempotency-Key` a retried command returns the original response instead of
+    `409 ILLEGAL_TRANSITION` (API-03).
+    """
+
+    def execute() -> RequestDetail:
+        req = get_visible_request(db, ctx, request_id, lock=True)
+        _check_can_schedule(db, ctx, req)
+        assignment = _schedule(db, ctx, req, body)
+        audit(
+            db, ctx, "assignment.created", "assignment", assignment.id, None, _snapshot(assignment)
+        )
+        notifications.assignment_event(db, ctx, "assignment.created", req, assignment)
+        db.flush()
+        return request_detail(db, ctx, req)
+
+    return idempotency.run(
+        db,
+        ctx,
+        scope="assignment.create",
+        key=idempotency_key,
+        payload=_idem_payload(request_id, body),
+        execute=execute,
+        out_model=RequestDetail,
+        status_code=201,
+        commit=_commit,
+    )
 
 
 def reschedule(
-    db: Session, ctx: OrgContext, request_id: uuid.UUID, body: s.RescheduleIn
-) -> ServiceRequest:
+    db: Session,
+    ctx: OrgContext,
+    request_id: uuid.UUID,
+    body: s.RescheduleIn,
+    idempotency_key: str | None = None,
+) -> RequestDetail:
     """Change time and/or technician of a visit that has not started (LIFE-03, SCHED-05).
 
     One transaction: the old assignment becomes UNASSIGNED (its row stays), the request
     goes SCHEDULED/ACCEPTED -> TRIAGED -> SCHEDULED through the transition service, and a
-    new assignment is inserted. If the new slot is refused, nothing changes.
+    new assignment is inserted. If the new slot is refused, nothing changes. The reason
+    is mandatory (schema) and is stored on the old assignment, in history and in audit.
     """
-    req = get_visible_request(db, ctx, request_id, lock=True)
-    old = active_assignment(db, req, lock=True)
-    if old is None or req.status not in (RequestStatus.SCHEDULED, RequestStatus.ACCEPTED):
-        raise ApiError(
-            409,
-            "NOTHING_TO_RESCHEDULE",
-            "Only a visit that has not started yet can be rescheduled",
-            {"status": req.status},
+
+    def execute() -> RequestDetail:
+        req = get_visible_request(db, ctx, request_id, lock=True)
+        old = active_assignment(db, req, lock=True)
+        if old is None or req.status not in (RequestStatus.SCHEDULED, RequestStatus.ACCEPTED):
+            raise ApiError(
+                409,
+                "NOTHING_TO_RESCHEDULE",
+                "Only a visit that has not started yet can be rescheduled",
+                {"status": req.status},
+            )
+        before = _snapshot(old)
+        apply_transition(
+            db, ctx, req, old, TransitionIn(to_status=RequestStatus.TRIAGED, reason=body.reason)
         )
-    before = _snapshot(old)
-    apply_transition(
-        db, ctx, req, old, TransitionIn(to_status=RequestStatus.TRIAGED, reason=body.reason)
-    )
-    db.flush()  # the old visit no longer occupies the slot for the overlap check
-    assignment = _schedule(db, ctx, req, body)
-    audit(
+        db.flush()  # the old visit no longer occupies the slot for the overlap check
+        assignment = _schedule(db, ctx, req, body)
+        audit(
+            db,
+            ctx,
+            "assignment.rescheduled",
+            "assignment",
+            assignment.id,
+            before,
+            {**_snapshot(assignment), "reason": body.reason},
+        )
+        notifications.assignment_event(db, ctx, "assignment.rescheduled", req, assignment)
+        db.flush()
+        return request_detail(db, ctx, req)
+
+    return idempotency.run(
         db,
         ctx,
-        "assignment.rescheduled",
-        "assignment",
-        assignment.id,
-        before,
-        {**_snapshot(assignment), "reason": body.reason},
+        scope="assignment.reschedule",
+        key=idempotency_key,
+        payload=_idem_payload(request_id, body),
+        execute=execute,
+        out_model=RequestDetail,
+        commit=_commit,
     )
-    notifications.assignment_event(db, ctx, "assignment.rescheduled", req, assignment)
-    _commit(db)
-    return req
 
 
 # --- candidates ----------------------------------------------------------------------------

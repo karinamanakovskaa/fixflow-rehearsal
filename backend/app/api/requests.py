@@ -9,7 +9,7 @@ from app.api.deps import CustomerCtx, DbSession, OrgCtx, StaffCtx
 from app.models.enums import Priority, RequestStatus
 from app.schemas import requests as s
 from app.schemas.common import Page, PageParams, page_params
-from app.services import lifecycle
+from app.services import lifecycle, notes
 from app.services import requests as svc
 
 router = APIRouter(tags=["requests"])
@@ -102,3 +102,23 @@ def add_triage_note(
 ) -> s.NoteOut:
     """Internal triage note; a retry with the same `client_command_id` is safe."""
     return svc.add_triage_note(db, ctx, request_id, body)
+
+
+@router.post("/requests/{request_id}/notes", response_model=s.NoteOut, status_code=201)
+def add_note(request_id: uuid.UUID, body: s.NoteIn, ctx: OrgCtx, db: DbSession) -> s.NoteOut:
+    """Immutable note (COMM-01/02). Customers: PUBLIC only. `client_command_id` is
+    required: a retry with the same id returns the original note (API-03/04)."""
+    return notes.add_note(
+        db,
+        ctx,
+        request_id,
+        body=body.body,
+        visibility=body.visibility,
+        client_command_id=body.client_command_id,
+    )
+
+
+@router.get("/requests/{request_id}/notes", response_model=Page[s.NoteOut])
+def list_notes(request_id: uuid.UUID, ctx: OrgCtx, db: DbSession, page: Paging) -> Page[s.NoteOut]:
+    """Notes oldest first. Customers never receive INTERNAL notes."""
+    return notes.list_notes(db, ctx, request_id, page)
