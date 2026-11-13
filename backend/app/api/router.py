@@ -15,6 +15,7 @@ from app.api import (
     properties,
     requests,
     scheduling,
+    sla,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -25,6 +26,7 @@ api_router.include_router(properties.router)
 api_router.include_router(assets.router)
 api_router.include_router(requests.router)
 api_router.include_router(scheduling.router)
+api_router.include_router(sla.router)
 api_router.include_router(estimates.router)
 api_router.include_router(inventory.router)
 api_router.include_router(files.router)

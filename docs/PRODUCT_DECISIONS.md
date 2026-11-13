@@ -154,8 +154,9 @@ accept again. If the new slot is refused, nothing changes: the old visit stays a
 
 ### Reschedule does not reset the SLA
 A reschedule passes through `TRIAGED`, but this must not reset or restart the SLA clock: the
-SLA belongs to the request, not to a visit. Implemented with the SLA in phase 6; phase 4 only
-records the decision.
+SLA belongs to the request, not to a visit. Implemented in phase 6a: assignment, reschedule and
+unassign write no SLA event at all
+(`tests/test_sla_api.py::test_reschedule_through_triaged_does_not_touch_the_sla`).
 
 ### Time off may overlap an existing visit
 An admin may add time off over a visit that is already scheduled (sickness does not ask for
@@ -323,6 +324,75 @@ rework.
 SSE events carry ids and a type, not the data. Clients refetch through the normal endpoints, so
 an event can never show data the caller may not read, and a missed event is repaired by the
 refetch after `ready` / `resync`.
+
+## SLA (phase 6a)
+
+### Events are the truth, the request row holds a cache
+Every change of the SLA clock is an append-only row in `sla_events` (`STARTED`, `PAUSED`,
+`RESUMED`, `PRIORITY_CHANGED`, `STOPPED`, `REOPENED`; a trigger rejects UPDATE/DELETE). The SLA
+is always computed from these events and the org calendar by pure functions (`domain/sla.py`).
+`service_requests.sla_due_at`, `sla_at_risk_at`, `sla_paused_at`, `sla_stopped_at` and the frozen
+result are a cache, rewritten after every event and after every calendar change, so lists can
+filter and sort in SQL. The cached moments do not depend on the current time, so the cache does
+not go stale as time passes. *Why:* exact history (SLA-03) and fast lists (REQ-04).
+
+### Which hours count
+Working time = the org's weekly intervals in local wall-clock time of the org timezone, minus
+holiday dates (whole local days). Overlapping intervals of one day are merged. Editing working
+hours, holidays or the timezone recalculates every request whose clock may still run; frozen
+results are never recalculated. An org without any working hours gets no deadline (status stays
+`ON_TRACK`) instead of an endless search.
+
+### Pause while an estimate waits
+The clock is paused exactly while one estimate version of the request is `AWAITING_APPROVAL`.
+Submit, approve, reject and withdraw re-check this after locking the request row, so sending v2
+while v1 waits keeps one continuous pause. Customer decisions now lock the request row first (like
+submit and withdraw) so both sides take locks in the same order.
+
+### Priority change and the AT_RISK threshold
+After a priority change (triage, audited) the budget is the budget of the new priority; the used
+working time stays (SLA-05). The AT_RISK threshold is 25% of the budget of the **current**
+priority: NORMAL -> HIGH at 13:00 after 4 h used (owner's example 6) is due at 17:00 and AT_RISK
+from 15:00. If the new budget is already used up, the request is overdue at once; its deadline is
+the moment the used time reached the new budget. *Decided by the project owner.*
+
+### OVERDUE as soon as the deadline has passed
+`OVERDUE` when the current time is after the deadline, `AT_RISK` from the moment at most 25% is
+left, otherwise `ON_TRACK`. The spec says "remaining < 0"; the two differ only when a deadline
+falls exactly at the end of a working day (e.g. Fri 18:00): on Saturday no working time has passed
+(remaining 0) but the request is shown and escalated as overdue. *Decided by the project owner:*
+"the deadline has passed" is what users expect.
+
+### Paused clock has no deadline
+While paused, `due_at` is `null` (it depends on when the customer decides) and the status is
+judged by the time used before the pause. Sorting by deadline puts such requests last.
+
+### Completion freezes the result, rework continues the clock
+`COMPLETED` and `CANCELED` stop the clock; the status and remaining time at that moment are
+stored (`sla_final_status`, `sla_final_remaining_seconds`) and never change afterwards (CLOSED
+changes nothing). `COMPLETED -> REOPENED` continues the clock from the remaining budget; the time
+between completion and rework does not count; the next completion freezes a new result. The
+first stop stays in `sla_events`. *Decided by the project owner:* an early completion must not
+end the SLA.
+
+### Escalation: once per request, ever
+`python -m app.cli sla-scan [--now ISO]` refreshes open requests and, for each open request whose
+deadline has passed (also when it is paused now), inserts one `sla_escalations` row:
+`UNIQUE(organization_id, request_id)` + `ON CONFLICT DO NOTHING`. Only the run that inserted the
+row notifies the active dispatchers and admins of that org (`sla.overdue`, dedupe key
+`sla_overdue:<request_id>`) and writes an audit event without an actor. A later priority change or
+pause does not re-arm it (SLA-06 "first breach"). Completed and canceled requests are not
+escalated. There is no built-in scheduler: run the command by hand or from cron.
+
+### Who sees what
+Staff see the whole SLA block (events, `escalated_at`) and the queue `GET /sla/overdue`.
+Customers and technicians see the deadline, status and remaining time of requests they may see,
+without the event history and the escalation.
+
+### Existing requests (migration 0007)
+Requests created before phase 6a get a `STARTED` event at their creation time with their
+**current** priority (the original one is not known), a `PAUSED` event if an estimate waits and
+a `STOPPED` event if they are completed, closed or canceled. The first `sla-scan` fills the cache.
 
 ## Android app (phase 1b)
 

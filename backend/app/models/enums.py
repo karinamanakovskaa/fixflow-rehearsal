@@ -89,3 +89,22 @@ class FileKind(StrEnum):
     REQUEST = "REQUEST"  # customer's photo of the problem, at most 3 per request
     EVIDENCE = "EVIDENCE"  # technician's photo of the work (needed to complete, LIFE-05)
     NOTE = "NOTE"  # attachment of a work note (COMM-02)
+
+
+class SlaStatus(StrEnum):
+    """SLA-04: state of the working-time clock of a request."""
+
+    ON_TRACK = "ON_TRACK"
+    AT_RISK = "AT_RISK"  # at most 25% of the budget is left
+    OVERDUE = "OVERDUE"  # the deadline has passed
+
+
+class SlaEventKind(StrEnum):
+    """What happened to the SLA clock of a request (SLA-03, SLA-05)."""
+
+    STARTED = "STARTED"  # request created
+    PAUSED = "PAUSED"  # an estimate waits for the customer's approval
+    RESUMED = "RESUMED"  # the customer decided / the estimate was withdrawn
+    PRIORITY_CHANGED = "PRIORITY_CHANGED"  # new budget, used time stays
+    STOPPED = "STOPPED"  # completed or canceled: the result is frozen
+    REOPENED = "REOPENED"  # rework requested: the clock continues

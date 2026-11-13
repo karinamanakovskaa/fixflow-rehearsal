@@ -115,8 +115,8 @@ customer (own active properties and their assets). Technician: `403` on these li
 |---|---|---|---|
 | GET | `/categories` | any member | active categories (for the request form) |
 | POST | `/requests` | CUSTOMER | `{title 5–120, description 20–3000, category_id, property_id, asset_id?, priority, preferred_start_at?, preferred_end_at?}`; foreign ids → `404`; retired asset → `409` |
-| GET | `/requests` | any member (scoped) | `q`, `status` (repeatable), `priority`, `category_id`, `property_id`, `asset_id`, `technician_id`, `sort` = `±created_at`, `±updated_at`, `±priority` |
-| GET | `/requests/{id}` | any member (scoped) | details + `allowed_actions` for the caller + `timeline` |
+| GET | `/requests` | any member (scoped) | `q`, `status` (repeatable), `priority`, `category_id`, `property_id`, `asset_id`, `technician_id`, `sla_status` (repeatable: `ON_TRACK`, `AT_RISK`, `OVERDUE`), `sort` = `±created_at`, `±updated_at`, `±priority`, `±sla_due_at` (paused clocks last); items carry `sla_status`, `sla_due_at` |
+| GET | `/requests/{id}` | any member (scoped) | details + `sla` + `allowed_actions` for the caller + `timeline` |
 | POST | `/requests/{id}/transitions` | by the transition table | `{to_status, reason?, note?, expected_status?}`; see the error codes below |
 | PATCH | `/requests/{id}/triage` | DISPATCHER/ADMIN | `{category_id?, priority?, reason}` |
 | POST | `/requests/{id}/duplicate` | DISPATCHER/ADMIN | `{duplicate_of_id, reason?}`; self → `422`, cycle → `409 DUPLICATE_CYCLE` |
@@ -308,6 +308,43 @@ curl ... (4th REQUEST photo)
 curl -H "Authorization: Bearer $T" "$API/files/$FILE/content?org_id=$ORG"   → 200 image/png
 ```
 
+## SLA (phase 6a)
+
+`sla` in the request details (times in UTC, show them in `timezone`):
+
+```json
+{"status": "AT_RISK", "final": false, "priority": "HIGH",
+ "budget_seconds": 28800, "used_seconds": 23400, "remaining_seconds": 5400,
+ "due_at": "2026-11-16T09:00:00Z", "at_risk_at": "2026-11-16T07:00:00Z",
+ "paused": false, "paused_since": null, "stopped_at": null,
+ "escalated_at": null, "timezone": "Asia/Bishkek",
+ "events": [{"kind": "STARTED", "at": "2026-11-13T10:00:00Z", "priority": "HIGH"}]}
+```
+
+- `status`: `OVERDUE` after `due_at`, `AT_RISK` from `at_risk_at` (at most 25% of the budget of the
+  current priority left), else `ON_TRACK`. `remaining_seconds` is negative when overdue.
+- `paused`: an estimate awaits the customer's approval; `due_at` is `null` meanwhile.
+- `final`: completed or canceled; status and remaining time are frozen at `stopped_at`.
+- `events` and `escalated_at` are filled for dispatchers and admins only.
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/sla/overdue` | DISPATCHER/ADMIN | open requests of the org past their deadline, oldest first; paginated; `{id, title, status, priority, property_name, technician_name, due_at, paused, escalated_at}` |
+
+Escalation is a local command (SLA-07), safe to repeat and to run concurrently:
+
+```console
+$ docker compose exec backend uv run python -m app.cli sla-scan
+SLA scan: organizations=2, checked=6, overdue=0, escalated=0
+$ docker compose exec backend uv run python -m app.cli sla-scan --now 2026-12-30T12:00:00+06:00
+SLA scan: organizations=2, checked=6, overdue=6, escalated=6
+$ docker compose exec backend uv run python -m app.cli sla-scan --now 2026-12-30T12:00:00+06:00
+SLA scan: organizations=2, checked=6, overdue=6, escalated=0
+```
+
+Each newly overdue request gets one `sla_escalations` row and one `sla.overdue` notification per
+active dispatcher/admin of its org.
+
 ## Notifications (phase 5b)
 
 Stored per recipient **and** org, created in the same transaction as the change.
@@ -323,8 +360,9 @@ Stored per recipient **and** org, created in the same transaction as the change.
 | work completed | the customer, dispatchers, admins | `request.completed` |
 | rework requested | dispatchers and admins | `request.reopened` |
 | a write-off drops stock to/below the reorder threshold | admins (once per crossing) | `inventory.low_stock` |
+| SLA deadline passed (`sla-scan`) | dispatchers and admins (once per request) | `sla.overdue` |
 
-Whoever made the change is not notified about it. SLA overdue notifications come in phase 6.
+Whoever made the change is not notified about it.
 
 | Method | Path | Notes |
 |---|---|---|

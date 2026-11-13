@@ -6,8 +6,9 @@ from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models.enums import AssetStatus, NoteVisibility, Priority, RequestStatus
+from app.models.enums import AssetStatus, NoteVisibility, Priority, RequestStatus, SlaStatus
 from app.schemas.files import FileOut
+from app.schemas.sla import SlaOut
 
 _STRIP = ConfigDict(str_strip_whitespace=True)
 
@@ -92,6 +93,8 @@ class RequestListItem(BaseModel):
     asset: AssetRef | None
     technician_name: str | None
     duplicate_of_id: uuid.UUID | None
+    sla_status: SlaStatus
+    sla_due_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
@@ -145,9 +148,9 @@ class RequestDetail(BaseModel):
     closed_at: datetime | None
     created_at: datetime
     updated_at: datetime
-    # TODO(phase 5): estimate, materials, attachments; TODO(phase 6): SLA.
+    # TODO(phase 5): estimate, materials.
     estimate: dict[str, Any] | None = None
-    sla: dict[str, Any] | None = None
+    sla: SlaOut
     materials: list[dict[str, Any]] = Field(default_factory=list)
     attachments: list[FileOut] = Field(default_factory=list)
     allowed_actions: list[AllowedAction]
@@ -229,5 +232,12 @@ class NoteOut(BaseModel):
 
 
 RequestSort = Literal[
-    "created_at", "-created_at", "updated_at", "-updated_at", "priority", "-priority"
+    "created_at",
+    "-created_at",
+    "updated_at",
+    "-updated_at",
+    "priority",
+    "-priority",
+    "sla_due_at",
+    "-sla_due_at",
 ]

@@ -18,6 +18,8 @@ from app.models.domain import (
     Property,
     RequestStatusHistory,
     ServiceRequest,
+    SlaEscalation,
+    SlaEvent,
     WorkNote,
 )
 from app.models.identity import (
@@ -68,6 +70,8 @@ __all__ = [
     "ServiceCategory",
     "ServiceRequest",
     "Skill",
+    "SlaEscalation",
+    "SlaEvent",
     "TechnicianAvailability",
     "TechnicianProfile",
     "TechnicianSkill",

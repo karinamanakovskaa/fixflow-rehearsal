@@ -21,12 +21,12 @@ from app.models import (
     TechnicianProfile,
     User,
 )
-from app.models.enums import AssetStatus, NoteVisibility, Priority, RequestStatus
+from app.models.enums import AssetStatus, NoteVisibility, Priority, RequestStatus, Role, SlaStatus
 from app.schemas import requests as s
 from app.schemas.common import Page, PageParams
-from app.services import events, files, notes
+from app.services import events, files, notes, sla
 from app.services.assets import add_asset_history, get_visible_asset, get_visible_property
-from app.services.common import audit, count_and_page, escape_like, get_in_org
+from app.services.common import audit, count_and_page, escape_like, get_in_org, utcnow
 from app.services.lifecycle import allowed_actions
 from app.services.request_access import active_assignment, get_visible_request, visible_requests
 from app.services.timeline import build_timeline
@@ -128,6 +128,7 @@ def create_request(db: Session, ctx: OrgContext, body: s.RequestCreate) -> Servi
             summary=req.title,
             actor_user_id=ctx.user_id,
         )
+    sla.start(db, req, actor_user_id=ctx.user_id)  # SLA-02
     db.flush()
     events.request_changed(db, req, "created")
     db.commit()
@@ -150,8 +151,12 @@ def _apply_sort(stmt: Select[ServiceRequest], sort: s.RequestSort) -> Select[Ser
         "created_at": ServiceRequest.created_at,
         "updated_at": ServiceRequest.updated_at,
         "priority": _PRIORITY_RANK,
+        "sla_due_at": ServiceRequest.sla_due_at,
     }[key]
     primary = column.desc() if descending else column.asc()
+    if key == "sla_due_at":
+        # A paused clock has no deadline yet: always after the dated ones.
+        primary = primary.nulls_last()
     # Stable order for pagination: newest first as tie-breaker, then id.
     return stmt.order_by(primary, ServiceRequest.created_at.desc(), ServiceRequest.id)
 
@@ -194,8 +199,10 @@ def list_requests(
     property_id: uuid.UUID | None,
     asset_id: uuid.UUID | None,
     technician_id: uuid.UUID | None,
-    sort: s.RequestSort,
+    sla_statuses: list[SlaStatus] | None = None,
+    sort: s.RequestSort = "-created_at",
 ) -> Page[s.RequestListItem]:
+    now = utcnow()
     stmt = visible_requests(db, ctx).join(
         Property,
         and_(
@@ -244,6 +251,9 @@ def list_requests(
             )
         )
 
+    if sla_statuses:
+        stmt = stmt.where(sla.status_expr(now).in_([st.value for st in sla_statuses]))
+
     total, paged = count_and_page(db, _apply_sort(stmt, sort), page)
     rows = db.scalars(paged).all()
     ids = [r.id for r in rows]
@@ -281,6 +291,8 @@ def list_requests(
                 asset=_asset_ref(assets.get(r.asset_id)) if r.asset_id else None,
                 technician_name=tech_names.get(r.id),
                 duplicate_of_id=r.duplicate_of_id,
+                sla_status=sla.cached_status(r, now),
+                sla_due_at=r.sla_due_at,
                 created_at=r.created_at,
                 updated_at=r.updated_at,
             )
@@ -354,6 +366,7 @@ def request_detail(db: Session, ctx: OrgContext, req: ServiceRequest) -> s.Reque
             else None
         ),
         current_assignment=_assignment_ref(db, assignment),
+        sla=sla.sla_out(db, req, staff_view=ctx.role in (Role.DISPATCHER, Role.ADMIN)),
         completed_at=req.completed_at,
         closed_at=req.closed_at,
         created_at=req.created_at,
@@ -405,6 +418,8 @@ def triage(db: Session, ctx: OrgContext, request_id: uuid.UUID, body: s.TriageIn
         before,
         {**after, "reason": body.reason},
     )
+    # SLA-05: audited above; the budget changes, the used working time stays.
+    sla.priority_changed(db, req, before["priority"], actor_user_id=ctx.user_id, reason=body.reason)
     events.request_changed(db, req, "triage")
     db.commit()
     return req

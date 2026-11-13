@@ -30,7 +30,7 @@ from app.models import Estimate, EstimateLine, InventoryItem, ServiceRequest, Us
 from app.models.enums import EstimateStatus, RequestStatus, Role
 from app.schemas import estimates as s
 from app.schemas.common import Page, PageParams
-from app.services import events, idempotency, notifications
+from app.services import events, idempotency, notifications, sla
 from app.services.common import audit, count_and_page, utcnow
 from app.services.request_access import get_visible_request
 
@@ -366,6 +366,7 @@ def submit(db: Session, ctx: OrgContext, estimate_id: uuid.UUID) -> s.EstimateOu
             {"status": previous.status, "version": previous.version},
             {"status": "SUPERSEDED", "by_estimate_id": est.id, "request_id": req.id},
         )
+    sla.sync_estimate_pause(db, req, actor_user_id=ctx.user_id)  # SLA-03: clock paused
     notifications.estimate_submitted(db, ctx, req, est)
     db.commit()
     return estimate_out(db, est)
@@ -379,7 +380,7 @@ def withdraw(
     There is no WITHDRAWN status in the spec: the version becomes SUPERSEDED, the reason
     is kept in the audit trail. Work may then start (no current sent version left).
     """
-    est, _ = _get_estimate(db, ctx, estimate_id, lock_request=True)
+    est, req = _get_estimate(db, ctx, estimate_id, lock_request=True)
     before_status = est.status
     changed = db.execute(
         update(Estimate)
@@ -408,9 +409,8 @@ def withdraw(
         {"status": before_status, "version": est.version},
         {"status": est.status, "reason": body.reason, "request_id": est.request_id},
     )
-    withdrawn_from = db.get(ServiceRequest, est.request_id)
-    if withdrawn_from is not None:
-        events.request_changed(db, withdrawn_from, "estimate.withdrawn")
+    sla.sync_estimate_pause(db, req, actor_user_id=ctx.user_id)  # SLA-03: may resume
+    events.request_changed(db, req, "estimate.withdrawn")
     db.commit()
     return estimate_out(db, est)
 
@@ -433,7 +433,9 @@ def decide(
     decision = EstimateStatus.APPROVED if approve else EstimateStatus.REJECTED
 
     def execute() -> s.EstimateOut:
-        est, req = _get_estimate(db, ctx, estimate_id)
+        # Lock the request first, like submit/withdraw do: same lock order, no deadlock,
+        # and the SLA pause is decided on a stable request row.
+        est, req = _get_estimate(db, ctx, estimate_id, lock_request=True)
         if req.status in (RequestStatus.CLOSED, RequestStatus.CANCELED):
             raise ApiError(409, "REQUEST_FINAL", f"A {req.status} request can no longer change")
         changed = db.execute(
@@ -475,6 +477,7 @@ def decide(
                 "total_tyiyn": est.total_tyiyn,
             },
         )
+        sla.sync_estimate_pause(db, req, actor_user_id=ctx.user_id)  # SLA-03: resumed
         notifications.estimate_decided(db, ctx, req, est)
         db.flush()
         return estimate_out(db, est)

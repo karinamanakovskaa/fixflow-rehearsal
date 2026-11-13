@@ -9,11 +9,12 @@ Rules:
 - recipients must hold an active membership in the org of the change;
 - the person who made the change is never notified about it;
 - `dedupe_key` + UNIQUE(organization_id, recipient_user_id, dedupe_key) turns a repeated
-  event into a no-op (used by the SLA escalation in phase 6).
+  event into a no-op (used by the SLA escalation, `sla_escalated`).
 """
 
 import uuid
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Any, Literal
 
 from sqlalchemy import func, select, update
@@ -65,7 +66,33 @@ def notify(
 
     Does not commit: it is part of the caller's transaction. Returns the new ids.
     """
-    wanted = {r for r in recipients if r is not None and r != ctx.user_id}
+    return notify_in_org(
+        db,
+        ctx.org_id,
+        ctx.user_id,
+        recipients,
+        notification_type,
+        title,
+        request=request,
+        payload=payload,
+        dedupe_key=dedupe_key,
+    )
+
+
+def notify_in_org(
+    db: Session,
+    organization_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+    recipients: Iterable[uuid.UUID | None],
+    notification_type: str,
+    title: str,
+    *,
+    request: ServiceRequest | None = None,
+    payload: dict[str, Any] | None = None,
+    dedupe_key: str | None = None,
+) -> list[uuid.UUID]:
+    """`notify()` without a logged-in caller (e.g. the `sla-scan` command: no actor)."""
+    wanted = {r for r in recipients if r is not None and r != actor_user_id}
     if not wanted:
         return []
     active = set(
@@ -73,7 +100,7 @@ def notify(
             select(OrganizationMembership.user_id)
             .join(User, User.id == OrganizationMembership.user_id)
             .where(
-                OrganizationMembership.organization_id == ctx.org_id,
+                OrganizationMembership.organization_id == organization_id,
                 OrganizationMembership.user_id.in_(wanted),
                 OrganizationMembership.is_active.is_(True),
                 User.is_active.is_(True),
@@ -86,7 +113,7 @@ def notify(
         new_id = db.scalar(
             insert(Notification)
             .values(
-                organization_id=ctx.org_id,
+                organization_id=organization_id,
                 recipient_user_id=user_id,
                 request_id=request.id if request is not None else None,
                 type=notification_type,
@@ -104,7 +131,7 @@ def notify(
         created.append(new_id)
         events.publish(
             db,
-            ctx.org_id,
+            organization_id,
             "notification.created",
             recipient_user_id=user_id,
             request_id=request.id if request is not None else None,
@@ -290,6 +317,34 @@ def request_transitioned(
             payload=payload,
         )
     events.request_changed(db, request, f"status.{request.status}")
+
+
+def sla_escalated(
+    db: Session, request: ServiceRequest, due_at: datetime, *, now: datetime
+) -> list[uuid.UUID]:
+    """SLA-06: the request went overdue for the first time -> dispatchers and admins.
+
+    The caller (`services/sla.scan`) runs this only after it inserted the request's single
+    `sla_escalations` row; `dedupe_key` is a second guard per recipient.
+    """
+    created = notify_in_org(
+        db,
+        request.organization_id,
+        None,
+        staff_user_ids(db, request.organization_id),
+        "sla.overdue",
+        f"SLA overdue: {request.title}",
+        request=request,
+        payload={
+            "request_title": request.title,
+            "priority": request.priority,
+            "due_at": due_at.isoformat(),
+            "detected_at": now.isoformat(),
+        },
+        dedupe_key=f"sla_overdue:{request.id}",
+    )
+    events.request_changed(db, request, "sla.overdue")
+    return created
 
 
 def low_stock(db: Session, ctx: OrgContext, item: InventoryItem, on_hand_after: int) -> None:

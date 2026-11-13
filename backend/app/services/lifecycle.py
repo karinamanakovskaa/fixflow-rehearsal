@@ -28,7 +28,7 @@ from app.domain import lifecycle_rules as rules
 from app.models import Assignment, RequestStatusHistory, ServiceRequest
 from app.models.enums import AssignmentStatus, RequestStatus, Role
 from app.schemas.requests import AllowedAction, TransitionIn
-from app.services import files, notifications
+from app.services import files, notifications, sla
 from app.services.assets import add_asset_history
 from app.services.common import audit, utcnow
 from app.services.estimates import start_blocked_by_estimate
@@ -297,6 +297,8 @@ def apply_transition(
         {"status": from_status, "assignment_status": assignment_before},
         after,
     )
+    # SLA-05: completion/cancellation freeze the result, rework continues the clock.
+    sla.status_changed(db, req, from_status, actor_user_id=ctx.user_id, at=now)
     if req.asset_id is not None and to_status in _ASSET_HISTORY_STATUSES:
         summary = f"{req.title}: {from_status} -> {to_status}"
         if body.reason:

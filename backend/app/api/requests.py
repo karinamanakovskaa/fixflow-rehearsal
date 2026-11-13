@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import CustomerCtx, DbSession, OrgCtx, StaffCtx
-from app.models.enums import Priority, RequestStatus
+from app.models.enums import Priority, RequestStatus, SlaStatus
 from app.schemas import requests as s
 from app.schemas.common import Page, PageParams, page_params
 from app.services import lifecycle, notes
@@ -44,9 +44,14 @@ def list_requests(
     property_id: uuid.UUID | None = None,
     asset_id: uuid.UUID | None = None,
     technician_id: uuid.UUID | None = None,
+    sla_status: Annotated[
+        list[SlaStatus] | None, Query(description="SLA state now (SLA-04), repeatable")
+    ] = None,
     sort: s.RequestSort = "-created_at",
 ) -> Page[s.RequestListItem]:
-    """Staff: all org requests; customer: own; technician: assigned (REQ-04, REQ-06)."""
+    """Staff: all org requests; customer: own; technician: assigned (REQ-04, REQ-06).
+
+    `sort=sla_due_at` lists the nearest deadline first; paused clocks come last."""
     return svc.list_requests(
         db,
         ctx,
@@ -58,6 +63,7 @@ def list_requests(
         property_id=property_id,
         asset_id=asset_id,
         technician_id=technician_id,
+        sla_statuses=sla_status,
         sort=sort,
     )
 

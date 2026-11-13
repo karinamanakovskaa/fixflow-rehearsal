@@ -18,6 +18,7 @@ with every phase and is finalized in phase 13.
 | **Idempotency keys are kept forever.** Every successful keyed command adds a row to `idempotency_keys` (and notes / write-offs keep their `client_command_id`). There is no expiry job. | Accepted for the demo scale. A cleanup of keys older than e.g. 30 days would be safe for keys stored only in `idempotency_keys`; note and write-off ids stay unique forever on purpose. | `SELECT count(*) FROM idempotency_keys;` |
 | **The same command id from another user is a conflict, not a replay.** Keys are scoped per org + user + command type, so user B reusing user A's `client_command_id` for a note or write-off gets `409 IDEMPOTENCY_KEY_REUSED` (the id is unique in the org) instead of A's result. | Intended: B never sees A's response. Clients generate UUIDv4 ids, so a real collision is practically impossible. | `tests/test_notes_api.py::test_retry_returns_the_same_note_and_other_content_conflicts` |
 | **Availability is checked against the current weekly intervals only.** Editing availability does not re-validate existing visits. | Accepted: such visits are flagged `OUTSIDE_AVAILABILITY` in `/schedule`. | `tests/test_scheduling_api.py::test_schedule_flags_time_off_and_disabled_technician_as_conflicts` |
+| **SLA recalculation on calendar edits is O(open requests).** Changing working hours, holidays or the timezone locks and recalculates every open request of the org in that transaction. | Acceptable for the demo scale (milliseconds for hundreds of requests); a large org would recalculate in batches. | `tests/test_sla_api.py::test_working_hours_change_moves_open_deadlines` |
 | **Text search is a plain `ILIKE`.** Search by title/address uses `ILIKE '%q%'`, which cannot use a B-tree index and scans the org's requests. | Acceptable for demo data sizes; filters and sorting have indexes (migration 0003). A large deployment would add `pg_trgm` GIN indexes. | `EXPLAIN` on `GET /api/v1/requests?q=...` |
 
 ## Product scope notes
@@ -25,7 +26,6 @@ with every phase and is finalized in phase 13.
 | Topic | Status |
 |---|---|
 | TRIAGED → SCHEDULED | Only through `POST /requests/{id}/assignment`; the generic transition endpoint returns `409 USE_ASSIGNMENT_ENDPOINT`. |
-| SLA overdue notifications (COMM-03) | Phase 6 (SLA scanner, one notification per request via `dedupe_key`). |
 | Notifications and live updates UI | API only; web unread badge and live refresh in phases 8-10, technician inbox on Android in phase 11. |
 | Retrying an assignment without a key | With an `Idempotency-Key` header a retried assign/reschedule returns the original response. Without the header a retry after a lost response still gets `409 ILLEGAL_TRANSITION`, never a second visit (the key is optional for staff commands; required only for notes and write-offs, API-04). |
 | Material write-offs cannot be reversed | There is no "return to stock" command; a wrong write-off is corrected by an admin restock with a reason (both are audited). |
@@ -33,4 +33,6 @@ with every phase and is finalized in phase 13.
 | Visits are not moved automatically | Time off or deactivation over an existing visit only flags a conflict in `/schedule`; the dispatcher reschedules by hand. |
 | Technician calendar UI (SCHED-07) | API only (`GET /schedule`); the web timeline comes in phase 9. |
 | Estimates, inventory and notes UI | API only in phase 5a; web screens in phases 8-10, technician write-off and notes in the Android app in phases 11-12. |
-| SLA filter / sort by due date (REQ-04) | Phase 6 (SLA). |
+| SLA escalation needs a scheduler | `sla-scan` is a command, not a background job: escalations appear when it runs (by hand or from cron). The status shown in lists and details is always current without it. |
+| SLA history of old requests | Requests created before migration 0007 start their SLA with the priority they had at migration time. |
+| SLA UI | API only; the web SLA column, filter and overdue queue come in phases 9-10, the Android SLA line in phase 11. |

@@ -17,6 +17,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     SmallInteger,
@@ -48,6 +49,8 @@ from app.models.enums import (
     PlanFrequency,
     Priority,
     RequestStatus,
+    SlaEventKind,
+    SlaStatus,
 )
 
 
@@ -142,9 +145,19 @@ class ServiceRequest(OrgScopedMixin, Base):
     occurrence_date: Mapped[date | None] = mapped_column(Date)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # SLA cache (SLA-04), written only by `services/sla.py` from `sla_events` and the org
+    # calendar. It lets SQL filter and sort by deadline; see `domain/sla.py` for meanings.
+    sla_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sla_at_risk_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sla_paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sla_stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Result frozen at completion / cancellation (SLA-05); cleared when reopened.
+    sla_final_status: Mapped[str | None] = mapped_column(String(10))
+    sla_final_remaining_seconds: Mapped[int | None] = mapped_column(BigInteger)
 
     __table_args__ = (
         org_unique(),
+        enum_check("sla_final_status", SlaStatus),
         org_fk("category_id", "service_categories"),
         org_fk("property_id", "properties"),
         org_fk("asset_id", "assets"),
@@ -179,6 +192,7 @@ class ServiceRequest(OrgScopedMixin, Base):
         ),
         Index("ix_service_requests_org_property", "organization_id", "property_id"),
         Index("ix_service_requests_org_category", "organization_id", "category_id"),
+        Index("ix_service_requests_org_sla_due", "organization_id", "sla_due_at"),
     )
 
 
@@ -200,6 +214,57 @@ class RequestStatusHistory(OrgScopedMixin, Base):
         org_fk("request_id", "service_requests"),
         enum_check("to_status", RequestStatus),
         Index("ix_request_status_history_request_created", "request_id", "created_at"),
+    )
+
+
+class SlaEvent(OrgScopedMixin, Base):
+    """What happened to the SLA clock of a request (SLA-03). Append-only (trigger, 0007).
+
+    The SLA state is always recomputed from these rows and the org calendar; `seq` keeps
+    the order of events written in the same transaction (same `now()`).
+    """
+
+    __tablename__ = "sla_events"
+
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(), nullable=False)
+    request_id: Mapped[uuid.UUID] = uuid_col()
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # New priority for STARTED and PRIORITY_CHANGED, otherwise NULL.
+    priority: Mapped[str | None] = mapped_column(String(8))
+    actor_user_id: Mapped[uuid.UUID | None] = _user_fk(nullable=True)
+    details: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+
+    __table_args__ = (
+        org_unique(),
+        org_fk("request_id", "service_requests"),
+        enum_check("kind", SlaEventKind),
+        enum_check("priority", Priority),
+        CheckConstraint(
+            "(kind IN ('STARTED', 'PRIORITY_CHANGED')) = (priority IS NOT NULL)",
+            name="priority_with_kind",
+        ),
+        Index("ix_sla_events_request_order", "request_id", "occurred_at", "seq"),
+    )
+
+
+class SlaEscalation(OrgScopedMixin, Base):
+    """The first time a request went overdue (SLA-06). UNIQUE per request: repeated or
+    concurrent `sla-scan` runs cannot escalate the same request twice."""
+
+    __tablename__ = "sla_escalations"
+
+    request_id: Mapped[uuid.UUID] = uuid_col()
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    priority: Mapped[str] = mapped_column(String(8), nullable=False)
+
+    __table_args__ = (
+        org_unique(),
+        UniqueConstraint("organization_id", "request_id"),
+        org_fk("request_id", "service_requests"),
+        enum_check("priority", Priority),
     )
 
 

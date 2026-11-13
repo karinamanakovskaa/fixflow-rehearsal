@@ -32,6 +32,7 @@ from app.models.enums import Role
 from app.schemas import admin as s
 from app.schemas import scheduling as sched
 from app.schemas.common import Page, PageParams
+from app.services import sla
 from app.services.audit import safe_snapshot
 from app.services.auth import normalize_email, revoke_all_sessions
 from app.services.common import audit, commit_or_conflict, get_in_org
@@ -59,6 +60,9 @@ def update_settings(db: Session, ctx: OrgContext, patch: s.OrgSettingsPatch) -> 
     for key, value in changes.items():
         setattr(org, key, value)
     if changes:
+        if "timezone" in changes:
+            db.flush()
+            sla.refresh_open(db, org.id)  # local working hours now mean other instants
         _audit(
             db,
             ctx,
@@ -102,6 +106,7 @@ def replace_working_hours(db: Session, ctx: OrgContext, body: s.WorkingHours) ->
         before.model_dump(mode="json"),
         body.model_dump(mode="json"),
     )
+    sla.refresh_open(db, ctx.org_id)  # SLA-01: deadlines follow the new working hours
     db.commit()
     return get_working_hours(db, ctx)
 
@@ -138,6 +143,7 @@ def create_holiday(db: Session, ctx: OrgContext, body: s.HolidayIn) -> s.Holiday
         None,
         safe_snapshot(holiday, ("day", "name")),
     )
+    sla.refresh_open(db, ctx.org_id)  # SLA-02: a holiday is not working time
     db.commit()
     return s.HolidayOut.model_validate(holiday)
 
@@ -154,6 +160,7 @@ def delete_holiday(db: Session, ctx: OrgContext, holiday_id: uuid.UUID) -> None:
         None,
     )
     db.delete(holiday)
+    sla.refresh_open(db, ctx.org_id)
     db.commit()
 
 

@@ -4,12 +4,15 @@ Commands:
   seed                                  load demo data from app/seed_data.py (idempotent)
   set-user-active --email E --active B  globally enable/disable an account; disabling
                                         also revokes all of its sessions
+  sla-scan [--now ISO]                  refresh SLA deadlines of open requests and create
+                                        one escalation per newly overdue request (SLA-06/07);
+                                        safe to repeat; --now evaluates at another moment
 """
 
 import argparse
 import sys
 import uuid
-from datetime import date, time
+from datetime import date, datetime, time
 from typing import Any
 
 from sqlalchemy import select
@@ -34,6 +37,7 @@ from app.models import (
     User,
 )
 from app.models.enums import Role
+from app.services import sla
 from app.services.audit import record_user_event
 from app.services.auth import normalize_email, revoke_all_sessions
 
@@ -302,6 +306,16 @@ def _bool(value: str) -> bool:
     raise argparse.ArgumentTypeError("expected true or false")
 
 
+def _aware_datetime(value: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("expected an ISO date-time") from exc
+    if parsed.tzinfo is None:
+        raise argparse.ArgumentTypeError("give a timezone offset, e.g. 2026-11-20T12:00:00+06:00")
+    return parsed
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -309,6 +323,8 @@ def main(argv: list[str] | None = None) -> int:
     p_active = sub.add_parser("set-user-active", help="enable/disable an account globally")
     p_active.add_argument("--email", required=True)
     p_active.add_argument("--active", required=True, type=_bool)
+    p_scan = sub.add_parser("sla-scan", help="escalate overdue requests (safe to repeat)")
+    p_scan.add_argument("--now", type=_aware_datetime, default=None)
     args = parser.parse_args(argv)
 
     with get_sessionmaker()() as db:
@@ -318,6 +334,12 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "set-user-active":
             revoked = set_user_active(db, args.email, args.active)
             print(f"User {args.email}: is_active={args.active}, sessions revoked={revoked}")
+        elif args.command == "sla-scan":
+            result = sla.scan(db, args.now)
+            print(
+                f"SLA scan: organizations={result.organizations}, checked={result.checked}, "
+                f"overdue={result.overdue}, escalated={result.escalated}"
+            )
     return 0
 
 
