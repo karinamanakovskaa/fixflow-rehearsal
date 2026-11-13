@@ -47,11 +47,33 @@ def request_id_of(request: Request) -> str | None:
     return getattr(request.state, "request_id", None)
 
 
+def _own_origin(request: Request) -> str | None:
+    """Origin of the API itself as the browser addressed it: scheme + `Host` header.
+
+    Used so that pages served by the API (Swagger UI at /docs) can call login/logout.
+    The browser sets `Host` to the address it is talking to, so a page on another site
+    always has an `Origin` that differs from this value.
+    """
+    host = request.headers.get("host")
+    if not host:
+        return None
+    return f"{request.url.scheme}://{host}".lower()
+
+
 def check_origin(request: Request) -> None:
-    """Reject browser requests from origins outside the CORS allowlist (login/logout)."""
+    """Reject browser requests from foreign origins (login/logout).
+
+    Allowed: no `Origin` header (non-browser clients such as the mobile app), an origin
+    in the CORS allowlist, or the API's own origin (same scheme, host and port).
+    """
     origin = request.headers.get("origin")
-    if origin is not None and origin not in get_settings().cors_origin_list:
-        raise ApiError(403, "ORIGIN_NOT_ALLOWED", "Request origin is not allowed")
+    if origin is None:
+        return
+    if origin in get_settings().cors_origin_list:
+        return
+    if origin.lower() == _own_origin(request):
+        return
+    raise ApiError(403, "ORIGIN_NOT_ALLOWED", "Request origin is not allowed")
 
 
 def _extract_token(request: Request) -> str | None:

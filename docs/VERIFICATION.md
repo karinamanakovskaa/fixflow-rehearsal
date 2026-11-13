@@ -179,3 +179,19 @@ $ ./scripts/verify-all.sh
 ==> mobile    ... No issues found! / All tests passed! (6) / Built app-debug.apk
 All checks passed.
 ```
+
+## Fix — login from Swagger UI (2026-11-13)
+
+Bug: `POST /api/v1/auth/login` from http://localhost:8000/docs returned `403 ORIGIN_NOT_ALLOWED`
+(the browser sends `Origin: http://localhost:8000`, which is not in `CORS_ORIGINS`). Now the API's
+own origin is accepted; tests in `backend/tests/test_auth.py` (own origin → 200 for login and
+logout; `http://evil.example`, other port, other scheme, `localhost:8000.evil.example` → 403).
+The two "own origin" tests fail on the previous code and pass now. Backend: 76 passed.
+
+Against the rebuilt container:
+
+```console
+Origin http://localhost:8000 -> 200
+Origin http://evil.example   -> 403 ORIGIN_NOT_ALLOWED
+Origin http://localhost:3000 -> 200
+```

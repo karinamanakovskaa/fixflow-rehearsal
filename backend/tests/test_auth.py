@@ -196,6 +196,56 @@ def test_login_from_allowed_origin_works(client: TestClient, db: Session) -> Non
     assert resp.status_code == 200
 
 
+API_LOGIN_URL = "http://localhost:8000/api/v1/auth/login"  # Host: localhost:8000
+
+
+def test_login_from_api_own_origin_works(client: TestClient, db: Session) -> None:
+    """Swagger UI at http://localhost:8000/docs sends Origin http://localhost:8000."""
+    make_world(db)
+    assert "http://localhost:8000" not in get_settings().cors_origin_list
+    resp = client.post(
+        API_LOGIN_URL,
+        json={"email": "admin.a@test.local", "password": PASSWORD},
+        headers={"Origin": "http://localhost:8000"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["user"]["email"] == "admin.a@test.local"
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://evil.example",
+        "http://localhost:8001",  # same host, other port
+        "https://localhost:8000",  # same host and port, other scheme
+        "http://localhost:8000.evil.example",
+    ],
+)
+def test_login_from_foreign_origin_on_api_host_is_rejected(
+    client: TestClient, db: Session, origin: str
+) -> None:
+    make_world(db)
+    resp = client.post(
+        API_LOGIN_URL,
+        json={"email": "admin.a@test.local", "password": PASSWORD},
+        headers={"Origin": origin},
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "ORIGIN_NOT_ALLOWED"
+    assert db.scalars(select(AuthSession)).first() is None
+
+
+def test_logout_from_api_own_origin_works(client: TestClient, db: Session) -> None:
+    make_world(db)
+    token = login_token(client, "admin.a@test.local")
+    resp = client.post(
+        "http://localhost:8000/api/v1/auth/logout",
+        headers={**headers(token), "Origin": "http://localhost:8000"},
+    )
+    assert resp.status_code == 204
+    assert client.get(ME, headers=headers(token)).status_code == 401
+
+
 def test_login_validates_input(client: TestClient, db: Session) -> None:
     resp = client.post("/api/v1/auth/login", json={"email": "not-an-email", "password": "x"})
     assert resp.status_code == 422

@@ -39,7 +39,10 @@ token has a bounded lifetime and the rule is easy to verify.
 Every org-scoped request must carry the custom `X-Org-Id` header. Browsers cannot add a custom
 header cross-site without a CORS preflight, and the API only allows the origins in
 `CORS_ORIGINS`. Login and logout have no org, so they reject requests whose `Origin` header is
-present and not allowed.
+present and not allowed. Allowed origins are the `CORS_ORIGINS` list plus the API's own origin
+(scheme + the `Host` the browser used, e.g. `http://localhost:8000`), so Swagger UI at `/docs`
+can sign in. No other site is added: a page on another host or port always sends an `Origin`
+that differs from the API's `Host`.
 
 ### Login rate limit
 Failed attempts are stored in `login_attempts`. Limits per window (default 15 min): 5 failures
