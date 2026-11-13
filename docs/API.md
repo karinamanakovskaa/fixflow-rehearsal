@@ -87,6 +87,45 @@ $ curl -s -X PUT localhost:8000/api/v1/admin/working-hours -H "Authorization: Be
 {"intervals":[{"weekday":0,"start_time":"09:00:00","end_time":"13:00:00"},{"weekday":0,"start_time":"14:00:00","end_time":"18:00:00"}]}
 ```
 
+## Properties and assets
+
+Paths under `/api/v1`, `X-Org-Id` required. Write: DISPATCHER/ADMIN. Read: staff (whole org),
+customer (own active properties and their assets). Technician: `403` on these lists.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET, POST | `/properties` | `{name, address, access_instructions?, customer_membership_id?}`; filters `q`, `is_active` |
+| GET, PATCH | `/properties/{id}` | `is_active: false` deactivates; owner must be an active CUSTOMER of the org (`422 NOT_A_CUSTOMER`) |
+| GET, POST | `/assets` | `{property_id, code, name, asset_type, serial_number?, installed_on?, status?, notes?}`; filters `property_id`, `status`, `q`; duplicate code → `409 ASSET_CODE_TAKEN` |
+| GET | `/assets/{id}` | asset page: `open_requests`, `last_completed`, `next_planned` |
+| PATCH | `/assets/{id}` | edit fields, `status` + `status_reason`; RETIRED is final → `409 ASSET_RETIRED` |
+| GET | `/assets/{id}/history` | asset history, newest first (paginated) |
+
+## Service requests
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/categories` | any member | active categories (for the request form) |
+| POST | `/requests` | CUSTOMER | `{title 5–120, description 20–3000, category_id, property_id, asset_id?, priority, preferred_start_at?, preferred_end_at?}`; foreign ids → `404`; retired asset → `409` |
+| GET | `/requests` | any member (scoped) | `q`, `status` (repeatable), `priority`, `category_id`, `property_id`, `asset_id`, `technician_id`, `sort` = `±created_at`, `±updated_at`, `±priority` |
+| GET | `/requests/{id}` | any member (scoped) | details + `allowed_actions` for the caller + `timeline` |
+| POST | `/requests/{id}/transitions` | by the transition table | `{to_status, reason?, note?, expected_status?}`; see the error codes below |
+| PATCH | `/requests/{id}/triage` | DISPATCHER/ADMIN | `{category_id?, priority?, reason}` |
+| POST | `/requests/{id}/duplicate` | DISPATCHER/ADMIN | `{duplicate_of_id, reason?}`; self → `422`, cycle → `409 DUPLICATE_CYCLE` |
+| POST | `/requests/{id}/triage-notes` | DISPATCHER/ADMIN | `{body, client_command_id}`; internal note; same id + same body → same note, other body → `409 IDEMPOTENCY_KEY_REUSED` |
+
+Transition errors: `409 ILLEGAL_TRANSITION` (not in the table), `409 USE_ASSIGNMENT_ENDPOINT`
+(`→ SCHEDULED`), `409 STATUS_CHANGED` (stale `expected_status`), `403
+TRANSITION_FORBIDDEN_FOR_ROLE`, `403 NOT_ASSIGNED_TECHNICIAN`, `404 REQUEST_NOT_FOUND`, `422
+REASON_REQUIRED`, `422 NOTE_REQUIRED`.
+
+```console
+$ curl -s -X POST localhost:8000/api/v1/requests/$RID/transitions -H "Authorization: Bearer $DISPATCHER" \
+    -H "X-Org-Id: $ORG_A" -H 'Content-Type: application/json' -d '{"to_status":"IN_PROGRESS"}'
+{"error":{"code":"ILLEGAL_TRANSITION","message":"Cannot move a request from TRIAGED to IN_PROGRESS",
+ "details":{"from_status":"TRIAGED","to_status":"IN_PROGRESS","allowed_targets":["CANCELED","SCHEDULED"]},"request_id":"..."}}
+```
+
 ## Health
 
 `GET /health/live` (process up) and `GET /health/ready` (database answers; `503` otherwise).

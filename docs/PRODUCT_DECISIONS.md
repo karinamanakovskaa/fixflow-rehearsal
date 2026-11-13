@@ -73,6 +73,75 @@ intervals per day are allowed (e.g. lunch break), a day without intervals is clo
 local dates. The whole weekly schedule is replaced at once (`PUT`), which keeps validation of
 overlaps in one place.
 
+## Requests, lifecycle and assets (phase 3)
+
+### Only the assigned technician sets and clears BLOCKED
+`IN_PROGRESS → BLOCKED` (with a reason) and `BLOCKED → IN_PROGRESS` (with a resolution note) are
+done only by the technician who holds the active assignment. Dispatchers and admins get
+`403 TRANSITION_FORBIDDEN_FOR_ROLE`. *Why:* the technician on site is the one who knows that work
+stopped and why; staff react through notes, reassignment or cancellation. *Trade-off:* if the
+technician is unreachable, a dispatcher cannot mark the request as blocked.
+
+### One transition table, one transition service
+Allowed moves, roles, reason and note rules live only in `backend/app/domain/lifecycle_rules.py`
+(written by hand and unit-tested against the spec for all 10 × 10 statuses × 4 roles). Every
+status change goes through `services/lifecycle.py::transition()`, and `allowed_actions` in the
+request details uses the same check, so the UI never offers a move the server refuses.
+
+### Error codes of a refused transition
+- unknown move (not in the table, including anything from `CLOSED`/`CANCELED`) → `409 ILLEGAL_TRANSITION`;
+- the move exists but the role may not do it → `403 TRANSITION_FORBIDDEN_FOR_ROLE`;
+- a technician who is not the assignee → `403 NOT_ASSIGNED_TECHNICIAN`;
+- a request the caller cannot see (another customer's, another org's, not assigned) → `404`;
+- missing reason / resolution note → `422 REASON_REQUIRED` / `422 NOTE_REQUIRED`;
+- the client sent `expected_status` and the request has moved on → `409 STATUS_CHANGED`.
+
+Concurrent moves of one request are serialized by `SELECT ... FOR UPDATE`; the second one
+re-reads the current status and is refused if its move is no longer legal.
+
+### TRIAGED → SCHEDULED only through an assignment
+A dispatcher cannot set `SCHEDULED` with the generic transition endpoint
+(`409 USE_ASSIGNMENT_ENDPOINT`): scheduling needs a valid slot and technician (LIFE-02), so the
+assignment endpoint (phase 4) creates the assignment and changes the status in one transaction.
+
+### Decline and unassign keep the assignment row
+`SCHEDULED/ACCEPTED → TRIAGED` marks the active assignment `DECLINED` (by the technician) or
+`UNASSIGNED` (by staff), with the reason. The row stays as history, but no longer occupies the
+technician's time (`is_active` becomes false). Cancelling a scheduled request marks it `CANCELED`.
+
+### Who sees which request
+Customer: own requests only. Technician: requests where they hold an active or completed
+assignment; after a decline or unassignment the request (and the customer's address) is no longer
+visible to them (ROLE-03: "only necessary customer data"). Dispatcher/admin: all requests of the
+org. Everything else is `404`.
+
+### Properties belong to one customer
+A property has at most one customer membership (`customer_membership_id`). A customer sees and
+can file requests only for their own active properties and the assets on them; a property without
+a customer is visible to staff only. Technicians have no property/asset list endpoints; they get
+the address and equipment of their jobs inside the request details.
+
+### Asset statuses
+`ACTIVE ⇄ OUT_OF_SERVICE → RETIRED`. Retirement is final (`409 ASSET_RETIRED`); history stays.
+A retired asset gets no new requests (`409 ASSET_RETIRED`) and, from phase 6, no new PM plans. An
+out-of-service asset still accepts requests: that is when it needs repair. Asset codes are unique
+inside an org (`409 ASSET_CODE_TAKEN`), not globally.
+
+### Marking a duplicate only links
+`POST /requests/{id}/duplicate` stores the link to the original (same org, no self-link, no
+cycles). It does not cancel the request; the dispatcher cancels it as a separate, audited step
+with a reason. *Why:* one action = one audited fact; the dispatcher may want to keep a duplicate
+open, e.g. when it carries extra photos.
+
+### Triage changes need a reason
+Changing category and/or priority (REQ-03) requires a reason; the before/after values and the
+reason are stored in the audit trail and shown in the staff timeline. Customers do not see
+internal triage events or internal notes.
+
+### Request search by id
+`q` matches the full request UUID or its first characters (at least 4 hex characters), the title,
+the property name and the address. LIKE wildcards in `q` are treated literally.
+
 ## Android app (phase 1b)
 
 ### API address: build-time default, editable in the app

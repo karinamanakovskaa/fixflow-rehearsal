@@ -32,8 +32,8 @@ Status values:
 |---|---|---|---|---|
 | ROLE-01 | Roles per org: customer, dispatcher, org admin (web); technician (Android) | 2 | PARTIAL | Four roles stored per membership (CHECK constraint); admin endpoints restricted to ADMIN (403 FORBIDDEN_ROLE, tests/test_org_context.py). Customer/dispatcher/technician features: phases 3-5 |
 | ROLE-02 | User may belong to several orgs; every request runs in an explicitly selected org | 2 | DONE | One role per membership, several memberships per user; every org endpoint requires X-Org-Id and re-checks the membership (app/api/deps.py get_org_context). Test: test_role_is_checked_per_org (DISPATCHER in A, CUSTOMER in B) |
-| ROLE-03 | Visibility: customer — own data; dispatcher/admin — org; technician — assigned jobs only | 2, 3 | TODO | Infrastructure ready (OrgContext.role); customer/technician visibility filters come with requests in phase 3 |
-| ROLE-04 | All role/org/ownership/transition checks enforced on the server | 2 | PARTIAL | All existing endpoints check org + role on the server (deps.py); ownership and transition checks arrive with phase 3-5 endpoints |
+| ROLE-03 | Visibility: customer — own data; dispatcher/admin — org; technician — assigned jobs only | 2, 3 | PARTIAL | Requests, properties and assets are scoped on the server: customer — own, technician — active/completed assignments, staff — org (services/request_access.py; tests test_customer_sees_only_own_requests, test_technician_sees_only_assigned_requests, test_property_roles_and_visibility). Estimates, messages, feedback: phase 5 |
+| ROLE-04 | All role/org/ownership/transition checks enforced on the server | 2 | PARTIAL | Org + role checks on every endpoint; ownership (own request, assigned technician) and transition checks on the server (services/lifecycle.py; tests/test_transitions_api.py). Phase 4-5 endpoints follow the same pattern |
 | ROLE-05 | Disabled user cannot log in or act; disabled technician gets no new jobs; history kept | 2, 4 | PARTIAL | Disabled user (global, CLI) or last disabled membership: login refused, sessions revoked, live sessions rejected (tests/test_org_context.py). Disabled technician profile flag exists; 'no new assignments' enforced in phase 4 |
 
 ## 3. Technology and runtime
@@ -54,7 +54,7 @@ Status values:
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
 | DATA-01 | Store all listed entities (Organization … AuditEvent) | 2–6 | PARTIAL | All 22 entities exist as tables (migration 0002_core_schema, app/models/); behaviour for properties, requests, assignments, estimates, inventory, plans, notes, files, notifications, feedback arrives in phases 3-6 |
-| DATA-02 | Every org record has an owner org id; no cross-org links; stable ids, timestamps, actors, state history | 2 | PARTIAL | UUID ids, created_at/updated_at timestamptz, organization_id and composite FKs on every org table (test_composite_fk_rejects_cross_org_links); actor columns and request_status_history table exist, written from phase 3 |
+| DATA-02 | Every org record has an owner org id; no cross-org links; stable ids, timestamps, actors, state history | 2 | PARTIAL | UUID ids, timestamptz, organization_id + composite FKs on every org table (test_composite_fk_rejects_cross_org_links); request status history with actor, reason and note written on every transition (phase 3). Actors of assignments/estimates/materials: phases 4-5 |
 | DATA-03 | Times stored in UTC, shown in org IANA timezone (Asia/Bishkek); keep timezone context of future visits | 2 | PARTIAL | All instants are timestamptz (UTC); organizations.timezone (default Asia/Bishkek, validated IANA name); assignments.timezone keeps the context of future visits. Display in clients: phases 8-11 |
 | DATA-04 | Money as integer tyiyn, KGS; deterministic rounding; no floats | 2, 5 | PARTIAL | All money columns are BIGINT tyiyn with non-negative and sum CHECKs; currency fixed to KGS. Calculations via domain/money.py in phase 5 |
 | DATA-05 | Invariants enforced by DB constraints and transactions, not only client checks | 2–6 | PARTIAL | DB constraints in place and tested: composite FKs, UNIQUE (codes, emails, plan occurrence, client_command_id), CHECK (on_hand >= 0, lengths, ranges), EXCLUDE no-overlap for assignments (tests/test_db_constraints.py). Transactions for business flows: phases 3-6 |
@@ -84,36 +84,36 @@ Status values:
 
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
-| ASSET-01 | Dispatcher/admin create properties: name, address, optional access instructions | 3 | TODO | |
-| ASSET-02 | Assets: org-unique code, name, type, optional serial, install date, ACTIVE/OUT_OF_SERVICE/RETIRED, notes | 3 | TODO | |
-| ASSET-03 | Customer links a request only to accessible property/asset; foreign ids rejected | 3 | TODO | |
-| ASSET-04 | Asset history (requests, technicians, dates, results, materials, files); retire keeps history, blocks new PM plans | 3, 6 | TODO | |
-| ASSET-05 | Asset page: open work, last completed service, next planned service | 3, 9 | TODO | |
+| ASSET-01 | Dispatcher/admin create properties: name, address, optional access instructions | 3 | DONE | POST/PATCH /properties (DISPATCHER/ADMIN), optional customer owner validated; audit. tests/test_assets_api.py::test_staff_create_and_edit_properties_with_audit, test_property_roles_and_visibility |
+| ASSET-02 | Assets: org-unique code, name, type, optional serial, install date, ACTIVE/OUT_OF_SERVICE/RETIRED, notes | 3 | DONE | UNIQUE(organization_id, code) -> 409 ASSET_CODE_TAKEN; ACTIVE/OUT_OF_SERVICE/RETIRED, RETIRED final. tests/test_assets_api.py::test_create_asset_and_code_uniqueness_per_org, test_status_changes_are_recorded_and_retired_is_final |
+| ASSET-03 | Customer links a request only to accessible property/asset; foreign ids rejected | 3 | DONE | Request creation accepts only the customer's own property and an asset on it; other customer/org ids -> 404. tests/test_requests_api.py::test_foreign_property_asset_or_category_is_404, test_asset_must_be_on_the_chosen_property |
+| ASSET-04 | Asset history (requests, technicians, dates, results, materials, files); retire keeps history, blocks new PM plans | 3, 6 | PARTIAL | GET /assets/{id}/history: asset events, requests, actor (technician), dates, results (completed/closed/canceled/reopened); RETIRED keeps history. Materials and files: phase 5; blocking new PM plans for RETIRED: phase 6 |
+| ASSET-05 | Asset page: open work, last completed service, next planned service | 3, 9 | PARTIAL | API done: GET /assets/{id} returns open_requests, last_completed, next_planned (test_asset_page_shows_open_work_last_service_and_next_plan). Web page: phase 9 |
 
 ## 8. Service requests
 
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
-| REQ-01 | Customer creates request: title, description, category, property, optional asset, priority, preferred window, up to 3 images | 3, 5 | TODO | |
-| REQ-02 | Title 5–120 chars, description 20–3000 chars; validated on web and server | 3, 8 | TODO | |
-| REQ-03 | Dispatcher triage: change category/priority with reason, mark duplicate with link, triage notes | 3 | TODO | |
-| REQ-04 | Request lists: server pagination, search (id/title/address), filters, sorting | 3 | TODO | |
-| REQ-05 | Request details show all related data and allowed actions | 3, 8 | TODO | |
-| REQ-06 | Customer sees own requests only; no cross-org move; data persists across reloads/restarts | 3 | TODO | |
+| REQ-01 | Customer creates request: title, description, category, property, optional asset, priority, preferred window, up to 3 images | 3, 5 | PARTIAL | POST /requests (CUSTOMER): title, description, category, own property, optional asset, priority, preferred window; history + audit. Up to 3 images: phase 5 |
+| REQ-02 | Title 5–120 chars, description 20–3000 chars; validated on web and server | 3, 8 | PARTIAL | Server: 5-120 / 20-3000 after trimming, tested at the boundaries (test_title_and_description_length_limits); DB CHECKs as backup. Web validation: phase 8 |
+| REQ-03 | Dispatcher triage: change category/priority with reason, mark duplicate with link, triage notes | 3 | DONE | PATCH /requests/{id}/triage (category/priority + mandatory reason, audited), POST /duplicate (same org, no self/cycles), POST /triage-notes (internal, idempotent). tests/test_requests_api.py::test_triage_*, test_mark_duplicate, test_triage_note_is_internal_and_idempotent |
+| REQ-04 | Request lists: server pagination, search (id/title/address), filters, sorting | 3 | PARTIAL | GET /requests: limit/offset (max 100), search by id/id prefix/title/address, filters status/priority/category/property/asset/technician, sort by created/updated/priority; indexes in migration 0003. SLA filter and sort by due date: phase 6 |
+| REQ-05 | Request details show all related data and allowed actions | 3, 8 | PARTIAL | GET /requests/{id}: org, author, property, asset, category, status, priority, window, duplicate link, current assignment, allowed_actions, timeline. Estimate/materials/attachments: phase 5; SLA: phase 6; web: phase 8 |
+| REQ-06 | Customer sees own requests only; no cross-org move; data persists across reloads/restarts | 3 | DONE | Customer list/detail scoped to own membership; org only from X-Org-Id, body cannot move a request (test_organization_cannot_be_chosen_in_the_body); composite FKs; data in PostgreSQL (restart check in VERIFICATION phase 1) |
 
 ## 9. Request lifecycle
 
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
-| LIFE-01 | Server lifecycle with exactly the allowed transitions; all others forbidden | 3 | TODO | |
-| LIFE-02 | SUBMITTED→TRIAGED by dispatcher/admin; TRIAGED→SCHEDULED needs valid slot + technician; SCHEDULED→ACCEPTED by assigned tech | 3, 4 | TODO | |
-| LIFE-03 | Technician may decline before start (back to TRIAGED, slot freed); dispatcher may unassign/change; history kept | 4 | TODO | |
-| LIFE-04 | Only the accepting technician starts; BLOCKED needs reason; unblock needs resolution note | 3 | TODO | |
-| LIFE-05 | Complete only from IN_PROGRESS with ≥20-char summary, ≥1 valid photo, materials recorded | 3, 5 | TODO | |
-| LIFE-06 | Customer closes COMPLETED; dispatcher/admin close with reason; rework COMPLETED→REOPENED→TRIAGED | 3 | TODO | |
-| LIFE-07 | Cancel rules (customer: SUBMITTED; staff: SUBMITTED/TRIAGED/SCHEDULED with reason); CLOSED/CANCELED final | 3 | TODO | |
-| LIFE-08 | Each transition atomically saves state + audit; source-state check safe under concurrency | 3 | TODO | |
-| LIFE-09 | Unavailable actions hidden/disabled in UI; server re-checks | 8–12 | TODO | |
+| LIFE-01 | Server lifecycle with exactly the allowed transitions; all others forbidden | 3 | DONE | Hand-written table domain/lifecycle_rules.py, compared with the spec for 10x10 statuses x 4 roles (tests/test_lifecycle_rules.py); every pair outside the table -> 409 via the API (test_every_transition_outside_the_table_is_409) |
+| LIFE-02 | SUBMITTED→TRIAGED by dispatcher/admin; TRIAGED→SCHEDULED needs valid slot + technician; SCHEDULED→ACCEPTED by assigned tech | 3, 4 | PARTIAL | SUBMITTED->TRIAGED staff only; SCHEDULED->ACCEPTED only the assigned technician (tested). TRIAGED->SCHEDULED is refused on the generic endpoint (409 USE_ASSIGNMENT_ENDPOINT) and arrives with the assignment endpoint in phase 4 |
+| LIFE-03 | Technician may decline before start (back to TRIAGED, slot freed); dispatcher may unassign/change; history kept | 4 | PARTIAL | Decline (technician) / unassign (staff) via transition to TRIAGED marks the assignment DECLINED/UNASSIGNED, frees the slot, keeps the row (test_decline_and_unassign_free_the_slot_and_keep_history). Changing an assignment: phase 4 |
+| LIFE-04 | Only the accepting technician starts; BLOCKED needs reason; unblock needs resolution note | 3 | DONE | Only the technician holding the active assignment starts/blocks/unblocks; BLOCKED needs a reason, unblock a resolution note (test_only_the_assigned_technician_can_act, test_previous_technician_who_still_sees_the_request_gets_403, test_reason_required_for_every_role, test_unblocking_needs_a_resolution_note) |
+| LIFE-05 | Complete only from IN_PROGRESS with ≥20-char summary, ≥1 valid photo, materials recorded | 3, 5 | PARTIAL | COMPLETED only from IN_PROGRESS by the assigned technician (tested). Final note >= 20 chars, photo and materials: extension point _check_completion_evidence, phase 5 |
+| LIFE-06 | Customer closes COMPLETED; dispatcher/admin close with reason; rework COMPLETED→REOPENED→TRIAGED | 3 | DONE | Customer closes COMPLETED without reason, staff with reason; COMPLETED->REOPENED (customer, reason) -> TRIAGED (staff). test_every_allowed_transition_succeeds_and_is_recorded, test_staff_need_a_reason_but_the_customer_does_not |
+| LIFE-07 | Cancel rules (customer: SUBMITTED; staff: SUBMITTED/TRIAGED/SCHEDULED with reason); CLOSED/CANCELED final | 3 | DONE | Customer cancels SUBMITTED; staff cancel SUBMITTED/TRIAGED/SCHEDULED with reason; CLOSED/CANCELED accept nothing (test_final_statuses_accept_nothing) |
+| LIFE-08 | Each transition atomically saves state + audit; source-state check safe under concurrency | 3 | DONE | SELECT ... FOR UPDATE, validation, status + history + audit in one transaction. tests/test_transition_concurrency.py: 8 parallel identical moves -> one 200; deterministic lock-wait test; both fail without the row lock (checked by removing it) |
+| LIFE-09 | Unavailable actions hidden/disabled in UI; server re-checks | 8–12 | PARTIAL | Server: allowed_actions per user uses the same check as transition(); every offered action is accepted (test_every_offered_action_is_accepted_by_the_server). UI: phases 8-12 |
 
 ## 10. Technician skills, availability, scheduling
 
@@ -181,7 +181,7 @@ Status values:
 | COMM-04 | Notifications scoped to recipient + org; others' notifications inaccessible | 5 | TODO | |
 | COMM-05 | JPEG/PNG/WebP ≤ 10 MiB, content verified, dimensions limited, safe paths, persistent volume | 5 | TODO | |
 | COMM-06 | Files served only via authenticated authorized endpoints; survive API restart | 5 | TODO | |
-| COMM-07 | Request timeline: creation, triage, assignments, estimates, work, materials, completion, feedback, close | 5, 8 | TODO | |
+| COMM-07 | Request timeline: creation, triage, assignments, estimates, work, materials, completion, feedback, close | 5, 8 | PARTIAL | Timeline in request details: creation, status changes (reason/note), triage events, notes, assignments; internal items hidden from customers. Estimates, materials, completion evidence, feedback: phases 5-6; web: phase 8 |
 
 ## 16. Android technician app
 
@@ -227,13 +227,13 @@ Status values:
 
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
-| API-01 | Versioned REST /api/v1, machine-readable errors, OpenAPI, correct 400/401/403/404/409/422 | 1 | PARTIAL | /api/v1, OpenAPI at /docs, error envelope with codes; 400/401/403/404/409/422/429 used and tested for auth and admin endpoints |
+| API-01 | Versioned REST /api/v1, machine-readable errors, OpenAPI, correct 400/401/403/404/409/422 | 1 | PARTIAL | /api/v1, OpenAPI at /docs, error envelope with codes; 400/401/403/404/409/422/429 used and tested for auth, admin, properties, assets, requests and transitions |
 | API-02 | Document API for all areas (auth … audit) | 13 | TODO | |
 | API-03 | Documented idempotency for assignment, estimate decision, notes, materials, PM; same key + other payload → conflict | 5 | TODO | |
 | API-04 | Notes and materials require persistent unique client command ids (survive restarts/offline retries) | 5 | TODO | |
 | API-05 | Transitions, inventory, estimate decisions, audit are atomic; no partial effects on failure | 3–6 | TODO | |
 | API-06 | Live updates (SSE/WebSocket) per org with auth; clients refetch canonical state on reconnect | 5, 10 | TODO | |
-| API-07 | Limit page size and related-record loading; DB indexes for org/resource, filters, schedule | 2–6 | PARTIAL | limit 1..100 (default 20) + offset validated; indexes on organization_id and FK columns of every table |
+| API-07 | Limit page size and related-record loading; DB indexes for org/resource, filters, schedule | 2–6 | PARTIAL | limit 1..100 (default 20) + offset on every list; related rows of request lists loaded in batches (no N+1); indexes on organization_id/FKs plus request filters, status history, asset history and active assignment (migration 0003). Schedule indexes: phase 4 |
 | API-08 | GET /api/v1/health/live and /health/ready; ready is non-2xx when DB is down | 1 | DONE | ready returns 503 DB_UNAVAILABLE when DB is down: tests/test_health.py + manual docker compose stop db |
 | API-09 | docs/API.md with real examples: login, create request, assign, conflict, offline replay | 13 | TODO | |
 
@@ -247,7 +247,7 @@ Status values:
 | SEC-04 | Limit body size, file count/size/type, page size; failed upload leaves no visible partial record | 5 | TODO | |
 | SEC-05 | Persistent PostgreSQL and file volumes survive container restarts | 1, 5 | TODO | |
 | SEC-06 | DB failure: readiness fails, mutations error (no false success); recovery without wiping data/drafts | 1 | TODO | |
-| SEC-07 | Multiple API workers and concurrent requests safe; no single-process memory reliance | 4, 5 | TODO | |
+| SEC-07 | Multiple API workers and concurrent requests safe; no single-process memory reliance | 4, 5 | PARTIAL | Request transitions are serialized by PostgreSQL row locks and tested with parallel threads (tests/test_transition_concurrency.py). Assignments, inventory, estimates, PM: phases 4-6 |
 | SEC-08 | Structured logs with request id; secrets stripped; safe user-facing errors | 1 | DONE | JSON logs with request_id (phase 1); SQL parameters hidden from errors (hide_parameters); unhandled errors return INTERNAL_ERROR without details; login test asserts the password never reaches logs |
 | SEC-09 | KNOWN_LIMITATIONS.md: ≥3 security/reliability risks, mitigation status, how to verify | 13 | TODO | |
 

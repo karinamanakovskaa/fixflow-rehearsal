@@ -1,0 +1,202 @@
+"""Service requests: creation, lists, details, triage, transitions (REQ, LIFE, COMM-07)."""
+
+import uuid
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.models.enums import AssetStatus, NoteVisibility, Priority, RequestStatus
+
+_STRIP = ConfigDict(str_strip_whitespace=True)
+
+
+def _blank_to_none(value: str | None) -> str | None:
+    if value is None:
+        return None
+    value = value.strip()
+    return value or None
+
+
+class CategoryPublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    description: str
+    default_duration_minutes: int
+
+
+class RequestCreate(BaseModel):
+    """REQ-01/REQ-02. Lengths are checked after trimming spaces."""
+
+    model_config = _STRIP
+
+    title: str = Field(min_length=5, max_length=120)
+    description: str = Field(min_length=20, max_length=3000)
+    category_id: uuid.UUID
+    property_id: uuid.UUID
+    asset_id: uuid.UUID | None = None
+    priority: Priority = Priority.NORMAL
+    preferred_start_at: AwareDatetime | None = None
+    preferred_end_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def _window_order(self) -> "RequestCreate":
+        start, end = self.preferred_start_at, self.preferred_end_at
+        if start is not None and end is not None and end <= start:
+            raise ValueError("preferred_end_at must be after preferred_start_at")
+        return self
+
+
+class Ref(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class PropertyRef(BaseModel):
+    id: uuid.UUID
+    name: str
+    address: str
+
+
+class PropertyDetailRef(PropertyRef):
+    access_instructions: str
+
+
+class AssetRef(BaseModel):
+    id: uuid.UUID
+    code: str
+    name: str
+    asset_type: str
+    status: AssetStatus
+
+
+class AssignmentRef(BaseModel):
+    id: uuid.UUID
+    technician_id: uuid.UUID
+    technician_name: str
+    start_at: datetime
+    end_at: datetime
+    status: str
+
+
+class RequestListItem(BaseModel):
+    id: uuid.UUID
+    title: str
+    status: RequestStatus
+    priority: Priority
+    category: Ref
+    property: PropertyRef
+    asset: AssetRef | None
+    technician_name: str | None
+    duplicate_of_id: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AllowedAction(BaseModel):
+    """An action the *current* user may perform now (LIFE-09). The server re-checks."""
+
+    action: Literal["transition", "triage", "mark_duplicate", "add_triage_note"]
+    to_status: RequestStatus | None = None
+    reason_required: bool = False
+    note_required: bool = False
+
+
+class TimelineEntry(BaseModel):
+    at: datetime
+    kind: str
+    actor_name: str | None
+    summary: str
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class RequestDetail(BaseModel):
+    """REQ-05. Fields of later phases are present but empty until then."""
+
+    id: uuid.UUID
+    organization: Ref
+    author: Ref | None
+    customer_membership_id: uuid.UUID | None
+    title: str
+    description: str
+    status: RequestStatus
+    priority: Priority
+    category: Ref
+    property: PropertyDetailRef
+    asset: AssetRef | None
+    preferred_start_at: datetime | None
+    preferred_end_at: datetime | None
+    duplicate_of: Ref | None
+    current_assignment: AssignmentRef | None
+    completed_at: datetime | None
+    closed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    # TODO(phase 5): estimate, materials, attachments; TODO(phase 6): SLA.
+    estimate: dict[str, Any] | None = None
+    sla: dict[str, Any] | None = None
+    materials: list[dict[str, Any]] = Field(default_factory=list)
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
+    allowed_actions: list[AllowedAction]
+    timeline: list[TimelineEntry]
+
+
+class TransitionIn(BaseModel):
+    to_status: RequestStatus
+    reason: str | None = Field(default=None, max_length=1000)
+    note: str | None = Field(default=None, max_length=5000)
+    expected_status: RequestStatus | None = Field(
+        default=None,
+        description="Status the client saw. If the request has moved on meanwhile -> 409.",
+    )
+
+    _clean = field_validator("reason", "note")(_blank_to_none)
+
+
+class TriageIn(BaseModel):
+    """REQ-03: change category and/or priority; a reason is mandatory."""
+
+    model_config = _STRIP
+
+    category_id: uuid.UUID | None = None
+    priority: Priority | None = None
+    reason: str = Field(min_length=3, max_length=1000)
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> "TriageIn":
+        if self.category_id is None and self.priority is None:
+            raise ValueError("give category_id and/or priority")
+        return self
+
+
+class DuplicateIn(BaseModel):
+    model_config = _STRIP
+
+    duplicate_of_id: uuid.UUID
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+class TriageNoteIn(BaseModel):
+    model_config = _STRIP
+
+    body: str = Field(min_length=1, max_length=5000)
+    client_command_id: uuid.UUID = Field(
+        description="Client-generated id; a retry with the same id returns the same note"
+    )
+
+
+class NoteOut(BaseModel):
+    id: uuid.UUID
+    request_id: uuid.UUID
+    kind: str
+    visibility: NoteVisibility
+    body: str
+    author_user_id: uuid.UUID
+    created_at: datetime
+
+
+RequestSort = Literal[
+    "created_at", "-created_at", "updated_at", "-updated_at", "priority", "-priority"
+]

@@ -1,0 +1,267 @@
+"""The single entry point for request status changes (LIFE-01..09).
+
+`transition()` runs in one database transaction:
+
+1. lock the request row (`SELECT ... FOR UPDATE`) inside the caller's visibility scope;
+2. check the move against the hand-written table in `domain/lifecycle_rules.py`
+   (unknown move -> 409, role not allowed -> 403);
+3. check ownership: a technician must hold the active assignment; a customer only ever
+   sees their own requests (others are 404 before we get here);
+4. check reason / resolution note requirements (-> 422);
+5. run the extra conditions of later phases (estimate, completion evidence);
+6. update status + timestamps + the active assignment, append status history and an
+   audit event, commit.
+
+`allowed_actions()` uses the very same `check_transition()` so the UI never offers an
+action the server would refuse (LIFE-09).
+"""
+
+import uuid
+from dataclasses import dataclass
+
+from sqlalchemy.orm import Session
+
+from app.core.context import OrgContext
+from app.core.errors import ApiError
+from app.domain import lifecycle
+from app.domain import lifecycle_rules as rules
+from app.models import Assignment, RequestStatusHistory, ServiceRequest
+from app.models.enums import AssignmentStatus, RequestStatus, Role
+from app.schemas.requests import AllowedAction, TransitionIn
+from app.services.assets import add_asset_history
+from app.services.common import audit, utcnow
+from app.services.request_access import (
+    active_assignment,
+    get_visible_request,
+    technician_profile_id,
+)
+
+STAFF_ROLES = frozenset({Role.DISPATCHER, Role.ADMIN})
+
+# Status of the active assignment after the request moves to the given status.
+_ASSIGNMENT_STATUS_AFTER: dict[str, AssignmentStatus] = {
+    RequestStatus.ACCEPTED: AssignmentStatus.ACCEPTED,
+    RequestStatus.IN_PROGRESS: AssignmentStatus.IN_PROGRESS,
+    RequestStatus.BLOCKED: AssignmentStatus.BLOCKED,
+    RequestStatus.COMPLETED: AssignmentStatus.COMPLETED,
+    RequestStatus.CANCELED: AssignmentStatus.CANCELED,
+}
+
+# Moves that the asset history records (ASSET-04: results of work on the equipment).
+_ASSET_HISTORY_STATUSES = frozenset(
+    {RequestStatus.COMPLETED, RequestStatus.REOPENED, RequestStatus.CLOSED, RequestStatus.CANCELED}
+)
+
+
+@dataclass(frozen=True)
+class Actor:
+    role: Role
+    technician_id: uuid.UUID | None
+
+
+def check_transition(
+    actor: Actor, from_status: str, to_status: str, assignment: Assignment | None
+) -> ApiError | None:
+    """Why `actor` may not move a visible request from `from_status` to `to_status`, or None."""
+    if to_status == RequestStatus.SCHEDULED:
+        # TRIAGED -> SCHEDULED needs a valid slot and technician: the assignment endpoint
+        # (phase 4) performs it together with creating the assignment.
+        return ApiError(
+            409,
+            "USE_ASSIGNMENT_ENDPOINT",
+            "A request is scheduled by assigning a technician, not by a status change",
+        )
+    if not lifecycle.is_known_transition(from_status, to_status):
+        return ApiError(
+            409,
+            "ILLEGAL_TRANSITION",
+            f"Cannot move a request from {from_status} to {to_status}",
+            {
+                "from_status": from_status,
+                "to_status": to_status,
+                "allowed_targets": lifecycle.transitions_from(from_status),
+            },
+        )
+    if not rules.can_transition(from_status, to_status, actor.role.value):
+        return ApiError(
+            403,
+            "TRANSITION_FORBIDDEN_FOR_ROLE",
+            f"Your role cannot move a request from {from_status} to {to_status}",
+            {
+                "from_status": from_status,
+                "to_status": to_status,
+                "role": actor.role.value,
+                "allowed_roles": sorted(lifecycle.roles_for(from_status, to_status)),
+            },
+        )
+    if actor.role is Role.TECHNICIAN and (
+        assignment is None
+        or actor.technician_id is None
+        or assignment.technician_id != actor.technician_id
+    ):
+        return ApiError(
+            403,
+            "NOT_ASSIGNED_TECHNICIAN",
+            "Only the technician assigned to this request can do this",
+        )
+    return None
+
+
+def _actor(db: Session, ctx: OrgContext) -> Actor:
+    return Actor(role=ctx.role, technician_id=technician_profile_id(db, ctx))
+
+
+# --- extension points of later phases -------------------------------------------------
+
+
+def _check_estimate_approved(db: Session, request: ServiceRequest) -> None:
+    """ACCEPTED -> IN_PROGRESS: work that needs an estimate cannot start before approval.
+
+    TODO(phase 5, EST): reject with 409 ESTIMATE_NOT_APPROVED when the request has an
+    estimate that is not APPROVED.
+    """
+
+
+def _check_completion_evidence(db: Session, request: ServiceRequest, body: TransitionIn) -> None:
+    """IN_PROGRESS -> COMPLETED (LIFE-05).
+
+    TODO(phase 5): require a final note of at least 20 characters, at least one valid
+    photo and correctly recorded materials; reject with 422/409 otherwise.
+    """
+
+
+def _check_extra_conditions(
+    db: Session, request: ServiceRequest, from_status: str, body: TransitionIn
+) -> None:
+    to_status = body.to_status.value
+    if (from_status, to_status) == (RequestStatus.ACCEPTED, RequestStatus.IN_PROGRESS):
+        _check_estimate_approved(db, request)
+    if to_status == RequestStatus.COMPLETED:
+        _check_completion_evidence(db, request, body)
+
+
+# --- the transition ---------------------------------------------------------------------
+
+
+def transition(
+    db: Session, ctx: OrgContext, request_id: uuid.UUID, body: TransitionIn
+) -> ServiceRequest:
+    req = get_visible_request(db, ctx, request_id, lock=True)
+    from_status = req.status
+    to_status = body.to_status.value
+
+    if body.expected_status is not None and body.expected_status.value != from_status:
+        raise ApiError(
+            409,
+            "STATUS_CHANGED",
+            "The request status has changed; reload it and try again",
+            {"expected_status": body.expected_status.value, "current_status": from_status},
+        )
+
+    assignment = active_assignment(db, req, lock=True)
+    actor = _actor(db, ctx)
+    denial = check_transition(actor, from_status, to_status, assignment)
+    if denial is not None:
+        raise denial
+
+    if rules.reason_required(from_status, to_status, ctx.role.value) and not body.reason:
+        raise ApiError(
+            422, "REASON_REQUIRED", f"A reason is required for {from_status} -> {to_status}"
+        )
+    if lifecycle.note_required(from_status, to_status) and not body.note:
+        raise ApiError(
+            422,
+            "NOTE_REQUIRED",
+            f"A resolution note is required for {from_status} -> {to_status}",
+        )
+    _check_extra_conditions(db, req, from_status, body)
+
+    now = utcnow()
+    req.status = to_status
+    if to_status == RequestStatus.COMPLETED:
+        req.completed_at = now
+    if to_status == RequestStatus.CLOSED:
+        req.closed_at = now
+
+    assignment_before = assignment.status if assignment is not None else None
+    if assignment is not None:
+        if to_status == RequestStatus.TRIAGED:
+            # LIFE-03: decline (technician) or unassign (staff) frees the time slot;
+            # the assignment row stays as history.
+            assignment.status = (
+                AssignmentStatus.DECLINED.value
+                if ctx.role is Role.TECHNICIAN
+                else AssignmentStatus.UNASSIGNED.value
+            )
+            assignment.ended_reason = body.reason
+        elif to_status in _ASSIGNMENT_STATUS_AFTER:
+            assignment.status = _ASSIGNMENT_STATUS_AFTER[to_status].value
+            if to_status == RequestStatus.CANCELED:
+                assignment.ended_reason = body.reason
+
+    db.add(
+        RequestStatusHistory(
+            organization_id=ctx.org_id,
+            request_id=req.id,
+            from_status=from_status,
+            to_status=to_status,
+            actor_user_id=ctx.user_id,
+            reason=body.reason,
+            note=body.note,
+        )
+    )
+    after: dict[str, object] = {"status": to_status, "reason": body.reason}
+    if assignment is not None:
+        after["assignment_id"] = assignment.id
+        after["assignment_status"] = assignment.status
+    audit(
+        db,
+        ctx,
+        "request.transition",
+        "service_request",
+        req.id,
+        {"status": from_status, "assignment_status": assignment_before},
+        after,
+    )
+    if req.asset_id is not None and to_status in _ASSET_HISTORY_STATUSES:
+        summary = f"{req.title}: {from_status} -> {to_status}"
+        if body.reason:
+            summary += f" ({body.reason})"
+        add_asset_history(
+            db,
+            organization_id=ctx.org_id,
+            asset_id=req.asset_id,
+            request_id=req.id,
+            event_type=f"REQUEST_{to_status}",
+            summary=summary,
+            actor_user_id=ctx.user_id,
+            occurred_at=now,
+        )
+    db.commit()
+    return req
+
+
+# --- what the current user may do --------------------------------------------------------
+
+
+def allowed_actions(
+    db: Session, ctx: OrgContext, req: ServiceRequest, assignment: Assignment | None
+) -> list[AllowedAction]:
+    actor = _actor(db, ctx)
+    actions: list[AllowedAction] = []
+    for target in lifecycle.transitions_from(req.status):
+        if check_transition(actor, req.status, target, assignment) is not None:
+            continue
+        actions.append(
+            AllowedAction(
+                action="transition",
+                to_status=RequestStatus(target),
+                reason_required=rules.reason_required(req.status, target, ctx.role.value),
+                note_required=lifecycle.note_required(req.status, target),
+            )
+        )
+    if ctx.role in STAFF_ROLES and not lifecycle.is_final(req.status):
+        actions.append(AllowedAction(action="triage", reason_required=True))
+        actions.append(AllowedAction(action="mark_duplicate"))
+        actions.append(AllowedAction(action="add_triage_note"))
+    return actions

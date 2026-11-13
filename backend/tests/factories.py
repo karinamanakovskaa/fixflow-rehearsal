@@ -2,13 +2,26 @@
 
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_password
-from app.models import Organization, OrganizationMembership, TechnicianProfile, User
+from app.models import (
+    Asset,
+    Assignment,
+    Organization,
+    OrganizationMembership,
+    Property,
+    RequestStatusHistory,
+    ServiceCategory,
+    ServiceRequest,
+    TechnicianProfile,
+    User,
+)
 from app.models.enums import Role
 
 PASSWORD = "correct-horse-42"  # test-only
@@ -103,3 +116,148 @@ def make_world(db: Session) -> World:
     add_member(db, org_a, w.multi, Role.DISPATCHER)
     add_member(db, org_b, w.multi, Role.CUSTOMER)
     return w
+
+
+# --- phase 3: catalog, sites, equipment, requests, assignments --------------------------
+
+
+def make_category(
+    db: Session, org: Organization, name: str = "Plumbing", *, active: bool = True
+) -> ServiceCategory:
+
+    category = ServiceCategory(
+        organization_id=org.id, name=name, default_duration_minutes=60, is_active=active
+    )
+    db.add(category)
+    db.commit()
+    return category
+
+
+def membership_of(db: Session, org: Organization, user: User) -> OrganizationMembership:
+
+    m = db.scalar(
+        select(OrganizationMembership).where(
+            OrganizationMembership.organization_id == org.id,
+            OrganizationMembership.user_id == user.id,
+        )
+    )
+    assert m is not None
+    return m
+
+
+def technician_of(db: Session, org: Organization, user: User) -> TechnicianProfile:
+
+    m = membership_of(db, org, user)
+    t = db.scalar(select(TechnicianProfile).where(TechnicianProfile.membership_id == m.id))
+    assert t is not None
+    return t
+
+
+def make_property(
+    db: Session,
+    org: Organization,
+    customer: User | None = None,
+    *,
+    name: str = "Main office",
+    address: str = "12 Chui Avenue, Bishkek",
+) -> Property:
+
+    prop = Property(
+        organization_id=org.id,
+        name=name,
+        address=address,
+        customer_membership_id=membership_of(db, org, customer).id if customer else None,
+    )
+    db.add(prop)
+    db.commit()
+    return prop
+
+
+def make_asset(
+    db: Session, prop: Property, code: str = "AC-001", *, status: str = "ACTIVE"
+) -> Asset:
+
+    asset = Asset(
+        organization_id=prop.organization_id,
+        property_id=prop.id,
+        code=code,
+        name="Air conditioner",
+        asset_type="HVAC",
+        status=status,
+    )
+    db.add(asset)
+    db.commit()
+    return asset
+
+
+def make_request(
+    db: Session,
+    org: Organization,
+    customer: User,
+    prop: Property,
+    category: ServiceCategory,
+    *,
+    status: str = "SUBMITTED",
+    title: str = "Air conditioner leaks",
+    priority: str = "NORMAL",
+    asset: Asset | None = None,
+) -> ServiceRequest:
+    """A request inserted directly in the given status (with a creation history row)."""
+
+    req = ServiceRequest(
+        organization_id=org.id,
+        title=title,
+        description="Water drips from the indoor unit onto the floor.",
+        category_id=category.id,
+        property_id=prop.id,
+        asset_id=asset.id if asset is not None else None,
+        priority=priority,
+        status=status,
+        customer_membership_id=membership_of(db, org, customer).id,
+        created_by_user_id=customer.id,
+    )
+    db.add(req)
+    db.flush()
+    db.add(
+        RequestStatusHistory(
+            organization_id=org.id,
+            request_id=req.id,
+            from_status=None,
+            to_status="SUBMITTED",
+            actor_user_id=customer.id,
+        )
+    )
+    db.commit()
+    return req
+
+
+_slot_counter = 0
+
+
+def make_assignment(
+    db: Session,
+    req: ServiceRequest,
+    technician: TechnicianProfile,
+    assigned_by: User,
+    *,
+    status: str = "SCHEDULED",
+) -> Assignment:
+    """An assignment inserted directly (the assignment API arrives in phase 4).
+    Every call gets its own day so that EXCLUDE never rejects test data."""
+
+    global _slot_counter
+    _slot_counter += 1
+    start = datetime(2030, 1, 1, 9, tzinfo=UTC) + timedelta(days=_slot_counter)
+    assignment = Assignment(
+        organization_id=req.organization_id,
+        request_id=req.id,
+        technician_id=technician.id,
+        start_at=start,
+        end_at=start + timedelta(hours=1),
+        timezone="Asia/Bishkek",
+        status=status,
+        assigned_by_user_id=assigned_by.id,
+    )
+    db.add(assignment)
+    db.commit()
+    return assignment

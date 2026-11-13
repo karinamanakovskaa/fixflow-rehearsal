@@ -18,6 +18,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.db import get_db, make_engine
 from app.main import app
 
+# Shared fixtures of the request/asset API tests (`env`).
+pytest_plugins = ["tests.request_env"]
+
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_TEST_URL = "postgresql+psycopg://fixflow:fixflow_demo_password@localhost:5432/fixflow_test"
 

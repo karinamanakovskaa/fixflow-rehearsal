@@ -195,3 +195,52 @@ Origin http://localhost:8000 -> 200
 Origin http://evil.example   -> 403 ORIGIN_NOT_ALLOWED
 Origin http://localhost:3000 -> 200
 ```
+
+## Phase 3 — assets, requests, lifecycle (2026-11-13)
+
+### Automated
+
+```console
+$ cd backend && uv run ruff check . && uv run ruff format --check . && uv run ty check . && uv run pytest -q
+All checks passed!
+66 files already formatted
+All checks passed!
+537 passed, 1 warning in 59.07s
+```
+
+New tests:
+
+- `tests/test_lifecycle_rules.py` — the checks from the hand-written draft plus all
+  10 × 10 statuses × 4 roles compared with the spec (400 cases), reason/note rules, PM dates.
+- `tests/test_transitions_api.py` — all 26 allowed (move, role) pairs succeed and write history +
+  audit; all 85 moves outside the table → 409; all 30 wrong-role attempts → 403; ownership,
+  reasons, notes, assignment side effects, stale `expected_status`.
+- `tests/test_transition_concurrency.py` — 8 parallel identical transitions → exactly one 200;
+  customer cancel vs dispatcher triage → one wins; a transition waits on a held row lock and then
+  fails with 409. Mutation check: with `with_for_update` removed from
+  `services/request_access.py::get_visible_request`, all three tests fail.
+- `tests/test_requests_api.py` — REQ-02 boundaries, foreign ids → 404, visibility per role,
+  pagination limits, search, filters, sorting, triage, duplicates, idempotent triage notes,
+  allowed actions, timeline.
+- `tests/test_assets_api.py` — properties/assets CRUD and roles, unique code per org, RETIRED final,
+  asset history, asset page.
+
+### Migration
+
+`alembic upgrade head` → `alembic check` ("No new upgrade operations detected") →
+`downgrade 0002_core_schema` → `upgrade head` on the test database; the rebuilt backend container
+reports `0003_phase3_requests (head)`.
+
+### Manual check on the compose stack (demo users)
+
+Dispatcher creates a property for `customer.a` and an asset; the customer creates a request; the
+dispatcher triages it:
+
+```console
+created: SUBMITTED actions=['CANCELED']        # customer may only cancel
+triage: TRIAGED
+skip to IN_PROGRESS: 409                        # ILLEGAL_TRANSITION
+customer cancel TRIAGED: 403                    # TRANSITION_FORBIDDEN_FOR_ROLE
+customer list total: 1                          # own requests only
+timeline: ['CREATED', 'STATUS_CHANGED']
+```

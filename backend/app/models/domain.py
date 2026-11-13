@@ -168,6 +168,16 @@ class ServiceRequest(OrgScopedMixin, Base):
         UniqueConstraint("maintenance_plan_id", "occurrence_date"),
         Index("ix_service_requests_org_status", "organization_id", "status"),
         Index("ix_service_requests_org_created", "organization_id", "created_at"),
+        # Filters and sorting of request lists (REQ-04, API-07).
+        Index("ix_service_requests_org_priority", "organization_id", "priority"),
+        Index(
+            "ix_service_requests_org_customer_created",
+            "organization_id",
+            "customer_membership_id",
+            "created_at",
+        ),
+        Index("ix_service_requests_org_property", "organization_id", "property_id"),
+        Index("ix_service_requests_org_category", "organization_id", "category_id"),
     )
 
 
@@ -181,11 +191,14 @@ class RequestStatusHistory(OrgScopedMixin, Base):
     to_status: Mapped[str] = mapped_column(String(16), nullable=False)
     actor_user_id: Mapped[uuid.UUID | None] = _user_fk(nullable=True)
     reason: Mapped[str | None] = mapped_column(Text)
+    # Resolution note (BLOCKED -> IN_PROGRESS, LIFE-04).
+    note: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         org_unique(),
         org_fk("request_id", "service_requests"),
         enum_check("to_status", RequestStatus),
+        Index("ix_request_status_history_request_created", "request_id", "created_at"),
     )
 
 
@@ -205,6 +218,7 @@ class AssetServiceHistory(OrgScopedMixin, Base):
         org_unique(),
         org_fk("asset_id", "assets"),
         org_fk("request_id", "service_requests"),
+        Index("ix_asset_service_history_asset_occurred", "asset_id", "occurred_at"),
     )
 
 
@@ -248,6 +262,7 @@ class Assignment(OrgScopedMixin, Base):
             name="ex_assignments_no_overlap",
         ),
         Index("ix_assignments_org_start", "organization_id", "start_at"),
+        Index("ix_assignments_request_active", "request_id", postgresql_where=text("is_active")),
     )
 
 

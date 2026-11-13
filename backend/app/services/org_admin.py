@@ -26,12 +26,12 @@ from app.models import (
     TechnicianSkill,
     User,
 )
-from app.models.base import OrgScopedMixin
 from app.models.enums import Role
 from app.schemas import admin as s
 from app.schemas.common import Page, PageParams
-from app.services.audit import record_audit, safe_snapshot
+from app.services.audit import safe_snapshot
 from app.services.auth import normalize_email, revoke_all_sessions
+from app.services.common import audit, commit_or_conflict, get_in_org
 
 ORG_FIELDS = ("name", "slug", "timezone", "currency")
 MEMBER_FIELDS = ("user_id", "role", "is_active")
@@ -40,50 +40,9 @@ CATEGORY_FIELDS = ("name", "description", "default_duration_minutes", "is_active
 TECH_FIELDS = ("membership_id", "notes", "is_active")
 
 
-def _audit(
-    db: Session,
-    ctx: OrgContext,
-    action: str,
-    object_type: str,
-    object_id: uuid.UUID | None,
-    before: dict[str, Any] | None,
-    after: dict[str, Any] | None,
-) -> None:
-    record_audit(
-        db,
-        organization_id=ctx.org_id,
-        actor_user_id=ctx.user_id,
-        action=action,
-        object_type=object_type,
-        object_id=object_id,
-        before=before,
-        after=after,
-        request_id=ctx.auth.request_id,
-        ip=ctx.auth.ip,
-    )
-
-
-def _get_in_org[M: OrgScopedMixin](
-    db: Session, model: type[M], obj_id: uuid.UUID, ctx: OrgContext, *, lock: bool = False
-) -> M:
-    stmt = select(model).where(
-        model.id == obj_id,
-        model.organization_id == ctx.org_id,
-    )
-    if lock:
-        stmt = stmt.with_for_update()
-    obj = db.scalar(stmt)
-    if obj is None:
-        raise ApiError(404, "NOT_FOUND", f"{model.__name__} not found")
-    return obj
-
-
-def _commit_or_conflict(db: Session, code: str, message: str) -> None:
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise ApiError(409, code, message) from exc
+_audit = audit
+_get_in_org = get_in_org
+_commit_or_conflict = commit_or_conflict
 
 
 # --- settings -------------------------------------------------------------------------

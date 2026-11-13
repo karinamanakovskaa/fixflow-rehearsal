@@ -148,3 +148,5 @@ def require_roles(*roles: Role) -> Callable[[OrgContext], OrgContext]:
 
 
 AdminCtx = Annotated[OrgContext, Depends(require_roles(Role.ADMIN))]
+StaffCtx = Annotated[OrgContext, Depends(require_roles(Role.DISPATCHER, Role.ADMIN))]
+CustomerCtx = Annotated[OrgContext, Depends(require_roles(Role.CUSTOMER))]
