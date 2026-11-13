@@ -140,6 +140,32 @@ def working_time(cal: WorkCalendar, start: datetime, end: datetime) -> timedelta
     return total
 
 
+def instant_before(cal: WorkCalendar, end: datetime, amount: timedelta) -> datetime | None:
+    """Latest instant `t <= end` with `working_time(cal, t, end) == amount`.
+
+    The inverse of counting forward: "when did a clock start that has used exactly
+    `amount` of working time by `end`?" (the demo seed uses it to create requests that
+    are AT_RISK or OVERDUE on any day it runs). None if the calendar has too little
+    working time within MAX_SEARCH_DAYS before `end`.
+    """
+    _require_aware(end)
+    if amount <= timedelta(0):
+        return end
+    zone = cal.zone
+    left = amount
+    day = end.astimezone(zone).date()
+    for _ in range(MAX_SEARCH_DAYS + 1):
+        day_start = datetime.combine(day, time(0), tzinfo=zone).astimezone(UTC)
+        pieces = list(working_pieces(cal, day_start, min(end, day_start + timedelta(days=1))))
+        for piece_start, piece_end in reversed(pieces):
+            length = piece_end - piece_start
+            if length >= left:
+                return piece_end - left
+            left -= length
+        day -= timedelta(days=1)
+    return None
+
+
 # --- events -----------------------------------------------------------------------------
 
 

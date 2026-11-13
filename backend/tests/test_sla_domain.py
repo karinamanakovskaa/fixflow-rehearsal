@@ -17,6 +17,7 @@ from app.domain.sla import (
     WorkCalendar,
     default_calendar,
     evaluate,
+    instant_before,
     instant_of_used,
     replay,
     working_time,
@@ -287,3 +288,37 @@ def test_instant_of_used_returns_exact_end_of_piece() -> None:
     assert instant_of_used(CAL, segments, timedelta(hours=9, seconds=1)) == bishkek(
         17, "09:00"
     ) + timedelta(seconds=1)
+
+
+# --- instant_before: counting working time backwards (added in phase 7 for the seed) ------
+
+
+def test_instant_before_inside_one_working_day() -> None:
+    # Wed 18.11 15:00 minus 2 working hours -> Wed 13:00
+    assert instant_before(CAL, bishkek(18, "15:00"), timedelta(hours=2)) == bishkek(18, "13:00")
+
+
+def test_instant_before_skips_the_night_and_the_weekend() -> None:
+    # Mon 16.11 10:00 minus 3 working hours: 1 h on Monday, 2 h on Friday 13.11 -> Fri 16:00
+    assert instant_before(CAL, bishkek(16, "10:00"), timedelta(hours=3)) == bishkek(13, "16:00")
+
+
+def test_instant_before_from_a_saturday_and_over_a_holiday() -> None:
+    cal = WorkCalendar.build(
+        "Asia/Bishkek", [(d, time(9), time(18)) for d in range(5)], [date(2026, 11, 20)]
+    )
+    # Sat 21.11 12:00 minus 4 h: Friday 20.11 is a holiday -> Thu 19.11 14:00
+    assert instant_before(cal, bishkek(21, "12:00"), timedelta(hours=4)) == bishkek(19, "14:00")
+
+
+@pytest.mark.parametrize("hours", [1, 7, 9, 23, 30])
+def test_instant_before_is_the_inverse_of_working_time(hours: int) -> None:
+    end = bishkek(18, "11:30")
+    start = instant_before(CAL, end, timedelta(hours=hours))
+    assert start is not None
+    assert working_time(CAL, start, end) == timedelta(hours=hours)
+
+
+def test_instant_before_without_working_time_is_none() -> None:
+    closed = WorkCalendar.build("Asia/Bishkek", [])
+    assert instant_before(closed, bishkek(18, "11:30"), timedelta(hours=1)) is None
