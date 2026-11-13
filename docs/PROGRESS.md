@@ -42,7 +42,7 @@ Status values:
 |---|---|---|---|---|
 | TECH-01 | Backend: Python 3.13+, FastAPI, SQLAlchemy 2.x, PostgreSQL, Alembic, Pydantic, uv | 1 | DONE | backend/pyproject.toml + uv.lock; Python 3.13, FastAPI, SQLAlchemy 2, psycopg 3, Alembic, pydantic-settings; ty pinned 0.0.102 |
 | TECH-02 | Web: stable Next.js 16.x, React, strict TypeScript, Bun, pinned lockfile | 1, 8 | PARTIAL | Next.js 16.4.6, React 19.3, TS 5.9.3 strict, Bun 1.4.4, bun.lock committed; real UI comes in phases 8-10 |
-| TECH-03 | Android: stable Flutter/Dart, APK build, one documented state approach, local storage | 1, 11 | TODO | Flutter not installed yet; mobile skeleton is a separate step |
+| TECH-03 | Android: stable Flutter/Dart, APK build, one documented state approach, local storage | 1, 11 | PARTIAL | Phase 1b: Flutter 3.50 stable app in mobile/, `flutter build apk --debug` works, Riverpod is the single state approach (docs/PRODUCT_DECISIONS.md). Local job storage (sqflite) comes in phase 12 |
 | TECH-04 | One compose.yaml: services db, backend, web; ports 8000/3000 overridable via env | 1 | DONE | compose.yaml: db, backend, web; API_PORT/WEB_PORT/DB_PORT from .env; checked manually with docker compose up --build -d |
 | TECH-05 | Lockfiles, env templates, reproducible migrations, deterministic seed, exact install commands | 1, 7 | PARTIAL | uv.lock, bun.lock, .env.example, Alembic migrations done; pubspec.lock (phase 11) and deterministic seed (phase 7) pending |
 | TECH-06 | Versioned migrations; upgrade without schema recreation; DB restart keeps data | 1 | DONE | Alembic revision 0001_extensions runs on backend start (alembic upgrade head, idempotent); named volume pgdata keeps data across db restart (manual check: alembic_version survives docker compose stop/start db) |
@@ -195,8 +195,8 @@ Status values:
 | MOB-06 | Replay with stable client ids after reconnect; exactly one note/attachment per action | 12 | TODO | |
 | MOB-07 | Reassigned/closed/lost access while offline: keep draft, show conflict + reason, explicit user decision | 12 | TODO | |
 | MOB-08 | Accept, transitions, start (estimate-aware), inventory write-off online only; disabled offline with explanation | 12 | TODO | |
-| MOB-09 | Connect to local API from emulator and physical device; README documents API URL; no secrets in APK | 11, 13 | TODO | |
-| MOB-10 | Reproducible `flutter build apk --debug`, APK path, installs and connects to a clean local server | 11, 13 | TODO | |
+| MOB-09 | Connect to local API from emulator and physical device; README documents API URL; no secrets in APK | 11, 13 | PARTIAL | Phase 1b: API address from `--dart-define=API_BASE_URL`, default http://10.0.2.2:8000, editable on the settings screen; README lists emulator/USB/Wi-Fi addresses; cleartext only in debug manifest; no secrets in the APK. Checked on the emulator (docs/VERIFICATION.md); physical phone not checked yet |
+| MOB-10 | Reproducible `flutter build apk --debug`, APK path, installs and connects to a clean local server | 11, 13 | PARTIAL | Phase 1b: `flutter build apk --debug` → mobile/build/app/outputs/flutter-apk/app-debug.apk, installed with adb and reached /health/ready on the emulator (docs/VERIFICATION.md). Re-check against a freshly reset server in phase 13 |
 
 ## 17. Web application and UX
 
@@ -287,7 +287,7 @@ Status values:
 | QA-02 | Web tests: required fields, request search/filter, protected route/action, refresh after mutation | 8–10 | TODO | |
 | QA-03 | Flutter tests: assignment display, offline queue persists across restart, idempotent replay, sync conflict | 11, 12 | TODO | |
 | QA-04 | Locally runnable tests for main scenarios with real assertions | 2–12 | TODO | |
-| QA-05 | Verification commands per component; scripts/verify-all.sh runs all three and fails on error | 1, 13 | PARTIAL | scripts/verify-all.sh runs backend and web checks and fails on first error; mobile block added in phase 11 |
+| QA-05 | Verification commands per component; scripts/verify-all.sh runs all three and fails on error | 1, 13 | PARTIAL | scripts/verify-all.sh runs backend, web and mobile checks (incl. `flutter build apk --debug`) and stops at the first error. Final full run is recorded in phase 13 |
 | QA-06 | web/package.json scripts lint, typecheck, test:ci, build work; no empty stub tests | 8 | TODO | |
 | QA-07 | Checks need no closed keys/paid services; backend tests use TEST_DATABASE_URL, never touch production DB | 1 | TODO | |
 | QA-08 | scripts/smoke.sh: real HTTP lifecycle + at least one expected denial/conflict; non-zero exit on surprise | 7 | TODO | |
@@ -314,7 +314,7 @@ Status values:
 | DEL-01 | All code in the shared repo; organizers' root README, requirements, CI untouched | 13 | TODO | |
 | DEL-02 | Exactly one root folder named name-surname (karina-manakovskaia); everything inside it | 13 | TODO | |
 | DEL-03 | Branch submission/karina-manakovskaia; PR into main; do not merge | 13 | TODO | |
-| DEL-04 | Required folder structure (README, compose.yaml, backend, web, mobile, scripts, docs, .env.example) | 1–13 | PARTIAL | README, compose.yaml, backend/, web/, scripts/verify-all.sh, .env.example exist; mobile/, smoke.sh and docs/* files pending |
+| DEL-04 | Required folder structure (README, compose.yaml, backend, web, mobile, scripts, docs, .env.example) | 1–13 | PARTIAL | README, compose.yaml, backend/, web/, mobile/, scripts/verify-all.sh, .env.example exist; smoke.sh and the remaining docs/* files pending |
 | DEL-05 | All setup/run instructions in personal README; YouTube link at the top | 13 | TODO | |
 | DEL-06 | Last commit pushed and non-draft PR opened before Sun 18:00; PR not merged | 13 | TODO | |
 | DEL-07 | PR title "FixFlow: Karina Manakovskaia"; description links README, video, run/verify steps, honest done/not-done list | 13 | TODO | |

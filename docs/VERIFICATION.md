@@ -138,3 +138,44 @@ Backend logs contained 0 occurrences of the passwords used. `audit_events` after
  auth.logout       | user        | {"client": "mobile", "session_id": "194fa112-..."}           | 172.18.0.1
  auth.login_failed | user        | {"email": "admin.b@demo.fixflow.local", "reason": "bad_credentials"} | 172.18.0.1
 ```
+
+## Phase 1b — Android skeleton (2026-11-13)
+
+Environment: Windows 11, Flutter 3.50.0 stable (Dart 3.14.0), Android NDK 28.2.13676358,
+emulator `Pixel_8` (`emulator-5554`), API from `docker compose up -d`.
+
+```console
+$ cd mobile
+$ flutter analyze
+No issues found!
+$ flutter test
+00:03 +6: All tests passed!
+$ flutter build apk --debug
+√ Built build\app\outputs\flutter-apk\app-debug.apk
+$ adb -s emulator-5554 install -r build/app/outputs/flutter-apk/app-debug.apk
+Success
+$ adb -s emulator-5554 shell monkey -p kg.fixflow.fixflow_technician -c android.intent.category.LAUNCHER 1
+```
+
+Manual check on the emulator (default address `http://10.0.2.2:8000`, no `--dart-define`):
+
+| Step | Result |
+|---|---|
+| App start, backend running | "FixFlow Technician", green "API ready", `API: http://10.0.2.2:8000` |
+| `docker compose stop backend`, tap "Check again" | red "API not ready", "Cannot connect to the API" |
+| `docker compose start backend`, tap "Check again" | green "API ready" again |
+
+Automated widget tests (`mobile/test/home_screen_test.dart`, fake Dio adapter, no network):
+200 → "API ready"; 503 `DB_UNAVAILABLE` → "API not ready" + code; connection error →
+"Cannot connect to the API"; "Check again" re-runs the probe; invalid URL rejected on the
+settings screen, valid URL saved and used for the next request; URL normalization.
+
+### verify-all.sh (QA-05, backend + web + mobile)
+
+```console
+$ ./scripts/verify-all.sh
+==> backend   ... 70 passed
+==> web       ... Tests 3 passed (3), build compiled successfully
+==> mobile    ... No issues found! / All tests passed! (6) / Built app-debug.apk
+All checks passed.
+```

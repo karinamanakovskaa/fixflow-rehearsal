@@ -44,8 +44,15 @@ step "web"
   bun run build
 )
 
-# TODO(phase 11): mobile — flutter pub get, dart format --output=none --set-exit-if-changed lib test,
-# flutter analyze, flutter test, flutter build apk --debug.
-step "mobile: SKIPPED (not implemented yet)"
+step "mobile"
+(
+  cd mobile
+  flutter pub get
+  dart format --output=none --set-exit-if-changed lib test
+  flutter analyze
+  flutter test
+  flutter build apk --debug
+  ls -l build/app/outputs/flutter-apk/app-debug.apk
+)
 
 printf '\n\033[1;32mAll checks passed.\033[0m\n'

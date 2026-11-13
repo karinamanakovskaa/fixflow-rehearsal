@@ -69,3 +69,22 @@ Stored as local wall-clock intervals per weekday (0 = Monday) in the org timezon
 intervals per day are allowed (e.g. lunch break), a day without intervals is closed. Holidays are
 local dates. The whole weekly schedule is replaced at once (`PUT`), which keeps validation of
 overlaps in one place.
+
+## Android app (phase 1b)
+
+### API address: build-time default, editable in the app
+The default comes from `--dart-define=API_BASE_URL=...`; without it the app uses
+`http://10.0.2.2:8000` (the host machine as seen from the Android emulator). The settings screen
+(gear icon) lets the user enter another `http(s)://host:port` address, e.g.
+`http://localhost:8000` for a USB phone with `adb reverse tcp:8000 tcp:8000`. The value is kept
+in `shared_preferences`; it is not a secret. *Why:* one APK works on the emulator and on a phone
+without a rebuild (MOB-09).
+
+### Plain HTTP only in debug builds
+`android:usesCleartextTraffic="true"` is set only in `android/app/src/debug/AndroidManifest.xml`.
+Release builds keep Android's default, which blocks plain HTTP.
+
+### State management: Riverpod
+All app state goes through Riverpod providers (`flutter_riverpod`). The HTTP client (`dio`) is a
+provider that depends on the API address, so changing the address rebuilds the client and
+re-runs dependent requests; tests replace it with a fake adapter.

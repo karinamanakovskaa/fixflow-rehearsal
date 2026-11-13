@@ -3,12 +3,13 @@
 > Demo video: _to be added_
 
 FixFlow is a multi-tenant field-service platform: a Python API with PostgreSQL, a Next.js web app
-and a Flutter Android app (in progress).
+and a Flutter Android app (technician; in progress).
 
 ## Requirements
 
 - Docker Desktop (Compose v2+)
 - For running checks on the host: [uv](https://docs.astral.sh/uv/) ≥ 0.13, [Bun](https://bun.sh) 1.4.x,
+  Flutter stable 3.50 + Android SDK,
   Git Bash on Windows
 
 ## Quick start
@@ -34,6 +35,37 @@ Migrations run automatically when the backend starts (`alembic upgrade head`). T
 docker compose exec backend alembic upgrade head
 ```
 
+## Android app (technician)
+
+Requirements: Flutter stable (tested with 3.50.0 / Dart 3.14), Android SDK, an emulator or a
+phone with USB debugging. The API must be running (`docker compose up -d`).
+
+```bash
+cd mobile
+flutter pub get
+flutter build apk --debug
+# APK: mobile/build/app/outputs/flutter-apk/app-debug.apk
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+adb shell monkey -p kg.fixflow.fixflow_technician -c android.intent.category.LAUNCHER 1
+```
+
+API address used by the app:
+
+| Device | Address |
+|---|---|
+| Android emulator (default) | `http://10.0.2.2:8000` (10.0.2.2 = the host machine) |
+| USB phone | run `adb reverse tcp:8000 tcp:8000`, then use `http://localhost:8000` |
+| Phone on the same Wi-Fi | `http://<computer LAN IP>:8000` (allow port 8000 in the firewall) |
+
+The default is baked in at build time and can be changed:
+`flutter build apk --debug --dart-define=API_BASE_URL=http://localhost:8000`.
+It can also be changed at runtime: gear icon → **API settings** → Save. If `API_PORT` in `.env`
+is not 8000, use that port instead.
+
+Plain HTTP is allowed only in the debug build (`android/app/src/debug/AndroidManifest.xml`).
+The APK contains no secrets: the only configuration is the API address.
+State management: Riverpod (one approach for the whole app).
+
 ## Verification
 
 ```bash
@@ -45,7 +77,8 @@ It starts the `db` service if needed (`docker compose up -d --wait db`), then ru
 - backend: `uv sync --frozen`, `ruff check`, `ruff format --check`, `ty check`, `pytest`
   (against a separate `fixflow_test` database; the suite refuses any DB name not ending in `_test`);
 - web: `bun install --frozen-lockfile`, `lint`, `typecheck`, `test:ci`, `build`;
-- mobile: not implemented yet.
+- mobile: `flutter pub get`, `dart format --set-exit-if-changed`, `flutter analyze`, `flutter test`,
+  `flutter build apk --debug` (needs Flutter and the Android SDK on the host).
 
 Recorded results: [docs/VERIFICATION.md](docs/VERIFICATION.md). Requirement status:
 [docs/PROGRESS.md](docs/PROGRESS.md).
@@ -55,6 +88,7 @@ Recorded results: [docs/VERIFICATION.md](docs/VERIFICATION.md). Requirement stat
 ```
 backend/   FastAPI app (app/), Alembic migrations (alembic/), tests (tests/), Dockerfile
 web/       Next.js app (src/), Vitest tests, Dockerfile
+mobile/    Flutter Android app (lib/, test/, android/)
 scripts/   verify-all.sh
 docs/      progress tracker and verification log
 compose.yaml, .env.example
