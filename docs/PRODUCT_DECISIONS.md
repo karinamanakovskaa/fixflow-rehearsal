@@ -517,3 +517,48 @@ Release builds keep Android's default, which blocks plain HTTP.
 All app state goes through Riverpod providers (`flutter_riverpod`). The HTTP client (`dio`) is a
 provider that depends on the API address, so changing the address rebuilds the client and
 re-runs dependent requests; tests replace it with a fake adapter.
+
+## Web: shell and customer area (phase 8)
+
+### Rating is given together with closing
+The "Accept and close" dialog of a COMPLETED request has an optional 1–5 star rating and comment;
+they travel in the same `POST /transitions` call (`feedback`) and are stored in the same
+transaction as the close. A customer who skipped it can rate the CLOSED request later, once
+(`POST /requests/{id}/feedback`, `allowed_actions` offers `rate`). Rework (`REOPENED`) is the way to
+say "not done"; a rating is only about finished work. *Decided with the project owner.*
+
+### The web app is rendered in the browser; the server is the only authority
+The session cookie belongs to the API origin (port 8000), so the Next.js server cannot read it.
+Pages are static shells; data is fetched in the browser with TanStack Query. The protected layout
+(`AuthGate`) only redirects anonymous visitors to `/login?next=...` and hides pages of other roles;
+every request is still checked by the API (session, `X-Org-Id` membership, role, ownership).
+
+### Session expiry without losing typed text (AUTH-04)
+Any 401 while signed in opens a "Your session has ended" sign-in dialog over the current page.
+The page is not unmounted, so the text of a message, a dialog or the new-request form stays; the
+user signs in and presses "Send" again. Commands carry client command ids, so a resend never
+creates a duplicate. The new-request form also keeps a draft in `sessionStorage` (survives reload).
+If somebody else signs in in the dialog, the whole cache is cleared first.
+
+### Organization switch clears the cache (WEB-07)
+Every org-scoped query key starts with `["org", orgId]`. Switching the organization removes all of
+them (only the current user stays) and opens the start page, so nothing of the previous org can be
+shown even for a moment. The selected org is remembered in `localStorage` and validated against
+the memberships from `/me`.
+
+### Buttons come from `allowed_actions`
+The request page shows exactly the actions the server offers for this user and state; it adds no
+rules of its own. Completion is not offered on the web (it needs work photos; technicians use the
+Android app). Dangerous actions (cancel, reject, approve, close) are confirmed in a dialog.
+
+### Live updates
+The app opens one `EventSource` per selected org (`/events/stream?org_id=`, cookie). Events are
+only hints: `ready`/`resync` (also after each reconnect) refetch everything of the org, request
+events refetch request lists and details, `notification.created` refetches the bell,
+`session_ended` opens the sign-in dialog. The header shows the live state as text.
+
+### Demo data: about five overdue open requests
+Phase 7 seeded 15 overdue open requests, which made every list look on fire. Only the creation
+times of 10 scenarios were moved (2 in-progress requests also became NORMAL instead of HIGH, since
+a HIGH request that was started two working days ago is always past its 8-hour budget). Now 5 are
+overdue and escalated: two SUBMITTED HIGH ones, one TRIAGED, two HIGH rework requests.

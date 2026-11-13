@@ -30,11 +30,11 @@ export function ApiStatus() {
   }
 
   return (
-    <section aria-live="polite" className="flex flex-col items-center gap-2">
-      <p role="status" className={`rounded-full px-4 py-2 text-lg font-medium ${tone}`}>
+    <section aria-live="polite" className="flex flex-col items-center gap-1">
+      <p role="status" className={`rounded-full px-3 py-1 text-xs font-medium ${tone}`}>
         {label}
       </p>
-      {detail ? <p className="text-sm text-zinc-600 dark:text-zinc-400">{detail}</p> : null}
+      {detail ? <p className="text-xs text-muted-foreground">{detail}</p> : null}
       <p className="text-xs text-zinc-500">{API_BASE_URL}/api/v1/health/ready</p>
     </section>
   );

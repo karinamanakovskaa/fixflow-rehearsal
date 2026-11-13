@@ -248,8 +248,9 @@ customer (own active properties and their assets). Technician: `403` on these li
 | GET | `/categories` | any member | active categories (for the request form) |
 | POST | `/requests` | CUSTOMER | `{title 5–120, description 20–3000, category_id, property_id, asset_id?, priority, preferred_start_at?, preferred_end_at?}`; foreign ids → `404`; retired asset → `409` |
 | GET | `/requests` | any member (scoped) | `q`, `status` (repeatable), `priority`, `category_id`, `property_id`, `asset_id`, `technician_id`, `sla_status` (repeatable: `ON_TRACK`, `AT_RISK`, `OVERDUE`), `sort` = `±created_at`, `±updated_at`, `±priority`, `±sla_due_at` (paused clocks last); items carry `sla_status`, `sla_due_at` |
-| GET | `/requests/{id}` | any member (scoped) | details + `sla` + `allowed_actions` for the caller + `timeline` |
-| POST | `/requests/{id}/transitions` | by the transition table | `{to_status, reason?, note?, expected_status?}`; see the error codes below |
+| GET | `/requests/{id}` | any member (scoped) | details + `sla` + `feedback` + `allowed_actions` for the caller + `timeline`. Actions: `transition` (with `to_status`, `reason_required`, `note_required`, `photo_required`), `add_note`, `use_material`, `assign`, `reschedule`, `triage`, `mark_duplicate`, `add_triage_note`, `decide_estimate` (the customer, a version is AWAITING_APPROVAL), `rate` (the customer, CLOSED and not rated yet) |
+| POST | `/requests/{id}/transitions` | by the transition table | `{to_status, reason?, note?, expected_status?, feedback?}`; `feedback = {rating 1–5, comment ≤1000}` only when the CUSTOMER closes (`COMPLETED → CLOSED`), saved in the same transaction, otherwise `422 FEEDBACK_NOT_ALLOWED`; see the error codes below |
+| POST | `/requests/{id}/feedback` | CUSTOMER (own) | `{rating 1–5, comment?}` → `201` + details; only a CLOSED request without a rating: not closed → `409 REQUEST_NOT_CLOSED`, already rated → `409 FEEDBACK_EXISTS` (UNIQUE in the DB, also for parallel calls) |
 | PATCH | `/requests/{id}/triage` | DISPATCHER/ADMIN | `{category_id?, priority?, reason}` |
 | POST | `/requests/{id}/duplicate` | DISPATCHER/ADMIN | `{duplicate_of_id, reason?}`; self → `422`, cycle → `409 DUPLICATE_CYCLE` |
 | POST | `/requests/{id}/triage-notes` | DISPATCHER/ADMIN | `{body, client_command_id}`; internal note of kind `TRIAGE`; idempotent like `/notes` |

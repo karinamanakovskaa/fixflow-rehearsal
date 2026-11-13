@@ -628,6 +628,7 @@ power" lists Azamat, Gulnara and Timur as eligible (Erlan lacks the skill).
 ```text
 $ docker compose exec -T backend uv run python -m app.cli reset-demo --yes
 Demo reset complete: ... requests_created=55, pm_requests_created=1, escalated=15
+(phase 8 changed this to escalated=5, see the phase 8 section)
 requests 56: ACCEPTED=4, BLOCKED=3, CANCELED=4, CLOSED=12, COMPLETED=5, IN_PROGRESS=4,
              REOPENED=3, SCHEDULED=6, SUBMITTED=8, TRIAGED=7
 priorities:  NORMAL=31, HIGH=12, LOW=13          per org: alatoo 39, issyk 17
@@ -636,3 +637,83 @@ estimates:   APPROVED=8, SUPERSEDED=2, REJECTED=1, AWAITING_APPROVAL=1, DRAFT=1
 assignments=40, material_usages=18, notes=5, files=25 (PNG on the uploads volume),
 feedback=10, asset_history=63, audit=351, escalations=15
 ```
+
+## Phase 8 — web shell and customer area (2026-11-14)
+
+### Automated checks (real output, shortened)
+
+```text
+$ cd backend && uv run ruff check . && uv run ruff format --check . && uv run ty check . && uv run pytest -q
+All checks passed!
+146 files already formatted
+All checks passed!
+884 passed, 1 warning in 257.34s (0:04:17)
+
+$ cd web && bun run lint && bun run typecheck && bun run test:ci && bun run build
+$ eslint . --max-warnings=0
+✓ Types generated successfully
+ Test Files  6 passed (6)
+      Tests  27 passed (27)
+Route (app)
+┌ ○ /
+├ ○ /login
+├ ○ /requests
+├   /requests/[id]
+│ └ ◐ /requests/[id]
+└ ○ /requests/new
+```
+
+New backend tests: `tests/test_feedback_api.py` (close with rating in one transaction, rating
+later only for CLOSED, 1–5 only, only the request's customer, 5 parallel ratings → one 201 and
+four 409, `decide_estimate`/`rate` offered exactly when the server accepts them). Seed test:
+3–6 scenario requests overdue at every tested "now" moment.
+
+Web tests (Vitest + Testing Library): `NewRequestForm.test.tsx` (required fields, lengths after
+trimming, at most 3 photos, double click sends once, server 422 shown at the field, draft kept),
+`AuthGate.test.tsx` (anonymous → `/login?next=…`, member sees the page, other role → No access,
+nothing shown while checking), `RequestActions.test.tsx` (buttons only from `allowed_actions`,
+rework needs a reason, close sends the rating, a failed call keeps the dialog text),
+`session.test.tsx` (org switch drops every org query), `api.test.ts` (cookie, X-Org-Id,
+Idempotency-Key, error parsing, 401 → session-expired event).
+
+### Running stack
+
+```text
+$ docker compose up --build -d --wait   # db, backend, web: Healthy
+$ docker compose exec -T backend uv run python -m app.cli reset-demo --yes
+Demo reset complete: ... requests_created=55, pm_requests_created=1, escalated=5
+$ ./scripts/smoke.sh
+SMOKE TEST PASSED
+```
+
+Browser path checked with curl (`Origin: http://localhost:3000`): login answers
+`set-cookie: fixflow_session=…; HttpOnly; SameSite=lax` with
+`access-control-allow-origin: http://localhost:3000` and `allow-credentials: true`; the preflight
+allows `X-Org-Id`, `Idempotency-Key`; `/events/stream?org_id=` with the cookie sends
+`retry: 3000` and `event: ready`; web pages `/login`, `/requests`, `/requests/new`, `/` → 200.
+Customer `customer.a` closed "Replace two burnt sockets in the kitchen" with
+`feedback {rating 5}` → 200, `feedback` in the answer, no actions left; a second rating →
+`409 FEEDBACK_EXISTS`. "Kitchen water heater does not heat" offers `decide_estimate`, estimate
+`AWAITING_APPROVAL`, `total_display "4 250,00 KGS"`. Afterwards `reset-demo --yes` again.
+
+### Manual browser check (to do by the project owner)
+
+Open http://localhost:3000 (password of every demo user: `demo-pass-2026`).
+
+1. `/requests` without signing in → sign-in page; after sign-in as `customer.a@demo.fixflow.local`
+   you are back on `/requests`.
+2. New request: press "Submit request" empty → errors under the fields; add 4 photos → only 3
+   are taken; fill correctly, double-click submit → one request, opens its page with photos.
+3. "Kitchen water heater does not heat": estimate in KGS, Approve → confirm → "Approved"
+   without a page reload; SLA no longer "paused".
+4. A COMPLETED request: "Accept and close" with 4 stars → status Closed, rating in History.
+   Another COMPLETED one: "Request rework" without a reason → error; with a reason → Rework
+   requested.
+5. Live: keep a request open; in Swagger (`/docs`) as `dispatcher.a` add a public note or change
+   the status → the page and the bell update by themselves.
+6. Session: start typing a message, then in another tab sign out → in the first tab press Send →
+   "Your session has ended" dialog, text still there; sign in → Send works.
+7. `multi@demo.fixflow.local`: switch organization in the header → start page of the other org,
+   no requests of the first org visible.
+8. Keyboard only (Tab / Shift+Tab / Enter / Space / arrows on stars): focus is always visible;
+   window 375 px wide: no horizontal scrolling.
