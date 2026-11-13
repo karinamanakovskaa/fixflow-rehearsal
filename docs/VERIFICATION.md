@@ -83,3 +83,58 @@ All checks passed.
 
 The remaining pytest warning is a Starlette deprecation notice inside `fastapi.testclient`
 (it suggests a different HTTP client package); it does not affect results.
+
+## Phase 2 — data model, auth, organizations (2026-11-13)
+
+### Automated
+
+```console
+$ cd backend && uv run ruff check . && uv run ruff format --check . && uv run ty check . && uv run pytest -q
+All checks passed!
+43 files already formatted
+All checks passed!
+70 passed, 1 warning in 41s
+```
+
+Covered: login/logout web + mobile, expired / revoked / missing / malformed sessions → 401,
+argon2id storage, Origin check, rate limit (sequential, per IP, concurrent threads), X-Org-Id
+required, foreign org → 404, per-org roles, disabled membership / user, admin endpoints with
+audit before/after, LAST_ADMIN under concurrency, DB constraints (composite FKs, append-only
+audit, `on_hand >= 0`, no overlapping assignments, unique `client_command_id`), idempotent seed.
+
+### Migration round trip (scratch database)
+
+`alembic upgrade head` → `alembic check` ("No new upgrade operations detected") →
+`downgrade 0001_extensions` → `upgrade head` all succeed.
+
+### Manual check on the compose stack
+
+```console
+$ docker compose up --build -d --wait
+backend-1  | INFO  [alembic.runtime.migration] Running upgrade 0001_extensions -> 0002_core_schema
+$ docker compose exec backend uv run python -m app.cli seed
+Seed complete: organizations=2, users=9, memberships=10, skills=5, categories=3
+$ docker compose exec backend uv run python -m app.cli seed      # second run: no duplicates
+Seed complete: organizations=2, users=9, memberships=10, skills=5, categories=3
+$ docker compose exec db psql -U fixflow -d fixflow -tAc "select count(*) from users"
+9
+```
+
+| Request | Result |
+|---|---|
+| login admin.a (mobile) | 200, token + one ADMIN membership |
+| `GET /admin/settings`, own org | 200 |
+| same, `X-Org-Id` of the other org | 404 `ORG_NOT_FOUND` |
+| same, no `X-Org-Id` | 400 `ORG_HEADER_REQUIRED` |
+| login multi (web) | 200, `set-cookie: fixflow_session=...; HttpOnly; Max-Age=43200; Path=/; SameSite=lax` |
+| logout, then `/me` with the same token | 204, then 401 `SESSION_REVOKED` |
+| wrong password | 401 `INVALID_CREDENTIALS` |
+
+Backend logs contained 0 occurrences of the passwords used. `audit_events` afterwards:
+
+```console
+      action       | object_type |                         after                                |     ip
+-------------------+-------------+--------------------------------------------------------------+------------
+ auth.logout       | user        | {"client": "mobile", "session_id": "194fa112-..."}           | 172.18.0.1
+ auth.login_failed | user        | {"email": "admin.b@demo.fixflow.local", "reason": "bad_credentials"} | 172.18.0.1
+```

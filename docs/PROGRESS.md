@@ -22,7 +22,7 @@ Status values:
 |---|---|---|---|---|
 | PROD-01 | Field-service platform for multiple independent organizations | 1–13 | TODO | |
 | PROD-02 | Python API + PostgreSQL, Next.js web, Flutter Android on shared persistent data; no static stubs | 1–13 | TODO | |
-| PROD-03 | Full isolation between organizations (all data, files, finances, notifications, analytics) | 2 | TODO | |
+| PROD-03 | Full isolation between organizations (all data, files, finances, notifications, analytics) | 2 | PARTIAL | Phase 2: every org table has organization_id + composite FKs (cross-org links rejected by PostgreSQL, tests/test_db_constraints.py); X-Org-Id + membership checked per request (tests/test_org_context.py). Files, finances, notifications, analytics: later phases |
 | PROD-04 | Complete, consistent, usable, responsive UI (design is ours) | 8–12 | TODO | |
 | PROD-05 | Local run without paid services, production keys, closed APIs or IoT | 1 | TODO | |
 
@@ -30,11 +30,11 @@ Status values:
 
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
-| ROLE-01 | Roles per org: customer, dispatcher, org admin (web); technician (Android) | 2 | TODO | |
-| ROLE-02 | User may belong to several orgs; every request runs in an explicitly selected org | 2 | TODO | |
-| ROLE-03 | Visibility: customer — own data; dispatcher/admin — org; technician — assigned jobs only | 2, 3 | TODO | |
-| ROLE-04 | All role/org/ownership/transition checks enforced on the server | 2 | TODO | |
-| ROLE-05 | Disabled user cannot log in or act; disabled technician gets no new jobs; history kept | 2, 4 | TODO | |
+| ROLE-01 | Roles per org: customer, dispatcher, org admin (web); technician (Android) | 2 | PARTIAL | Four roles stored per membership (CHECK constraint); admin endpoints restricted to ADMIN (403 FORBIDDEN_ROLE, tests/test_org_context.py). Customer/dispatcher/technician features: phases 3-5 |
+| ROLE-02 | User may belong to several orgs; every request runs in an explicitly selected org | 2 | DONE | One role per membership, several memberships per user; every org endpoint requires X-Org-Id and re-checks the membership (app/api/deps.py get_org_context). Test: test_role_is_checked_per_org (DISPATCHER in A, CUSTOMER in B) |
+| ROLE-03 | Visibility: customer — own data; dispatcher/admin — org; technician — assigned jobs only | 2, 3 | TODO | Infrastructure ready (OrgContext.role); customer/technician visibility filters come with requests in phase 3 |
+| ROLE-04 | All role/org/ownership/transition checks enforced on the server | 2 | PARTIAL | All existing endpoints check org + role on the server (deps.py); ownership and transition checks arrive with phase 3-5 endpoints |
+| ROLE-05 | Disabled user cannot log in or act; disabled technician gets no new jobs; history kept | 2, 4 | PARTIAL | Disabled user (global, CLI) or last disabled membership: login refused, sessions revoked, live sessions rejected (tests/test_org_context.py). Disabled technician profile flag exists; 'no new assignments' enforced in phase 4 |
 
 ## 3. Technology and runtime
 
@@ -53,32 +53,32 @@ Status values:
 
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
-| DATA-01 | Store all listed entities (Organization … AuditEvent) | 2–6 | TODO | |
-| DATA-02 | Every org record has an owner org id; no cross-org links; stable ids, timestamps, actors, state history | 2 | TODO | |
-| DATA-03 | Times stored in UTC, shown in org IANA timezone (Asia/Bishkek); keep timezone context of future visits | 2 | TODO | |
-| DATA-04 | Money as integer tyiyn, KGS; deterministic rounding; no floats | 2, 5 | TODO | |
-| DATA-05 | Invariants enforced by DB constraints and transactions, not only client checks | 2–6 | TODO | |
-| DATA-06 | Deleting/deactivating users, categories, assets, items, orgs keeps audit and references (soft delete) | 2 | TODO | |
+| DATA-01 | Store all listed entities (Organization … AuditEvent) | 2–6 | PARTIAL | All 22 entities exist as tables (migration 0002_core_schema, app/models/); behaviour for properties, requests, assignments, estimates, inventory, plans, notes, files, notifications, feedback arrives in phases 3-6 |
+| DATA-02 | Every org record has an owner org id; no cross-org links; stable ids, timestamps, actors, state history | 2 | PARTIAL | UUID ids, created_at/updated_at timestamptz, organization_id and composite FKs on every org table (test_composite_fk_rejects_cross_org_links); actor columns and request_status_history table exist, written from phase 3 |
+| DATA-03 | Times stored in UTC, shown in org IANA timezone (Asia/Bishkek); keep timezone context of future visits | 2 | PARTIAL | All instants are timestamptz (UTC); organizations.timezone (default Asia/Bishkek, validated IANA name); assignments.timezone keeps the context of future visits. Display in clients: phases 8-11 |
+| DATA-04 | Money as integer tyiyn, KGS; deterministic rounding; no floats | 2, 5 | PARTIAL | All money columns are BIGINT tyiyn with non-negative and sum CHECKs; currency fixed to KGS. Calculations via domain/money.py in phase 5 |
+| DATA-05 | Invariants enforced by DB constraints and transactions, not only client checks | 2–6 | PARTIAL | DB constraints in place and tested: composite FKs, UNIQUE (codes, emails, plan occurrence, client_command_id), CHECK (on_hand >= 0, lengths, ranges), EXCLUDE no-overlap for assignments (tests/test_db_constraints.py). Transactions for business flows: phases 3-6 |
+| DATA-06 | Deleting/deactivating users, categories, assets, items, orgs keeps audit and references (soft delete) | 2 | PARTIAL | No hard-delete endpoints for referenced data; is_active on users, memberships, orgs, skills, categories, technicians, items, plans; asset status RETIRED; FKs without cascades; audit_events append-only (trigger) |
 
 ## 5. Authentication and access
 
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
-| AUTH-01 | Login/logout for all four roles; pre-created accounts are enough | 2 | TODO | |
-| AUTH-02 | Modern password hashing; sessions expire; invalid/expired/revoked/missing credentials rejected | 2 | TODO | |
-| AUTH-03 | Explicit org switch checked on every protected request; previous org cache leaks nothing | 2, 8 | TODO | |
-| AUTH-04 | Current user + memberships endpoint; clear session-expired/forbidden UX on web and Android without losing unsynced work | 2, 8, 11 | TODO | |
-| AUTH-05 | Audit failed logins, account disabling, role changes, session revocation; never log secrets | 2 | TODO | |
+| AUTH-01 | Login/logout for all four roles; pre-created accounts are enough | 2 | PARTIAL | API: POST /auth/login, POST /auth/logout for every role (tests/test_auth.py, manual curl in VERIFICATION.md). Web login UI phase 8, Android phase 11 |
+| AUTH-02 | Modern password hashing; sessions expire; invalid/expired/revoked/missing credentials rejected | 2 | DONE | argon2id (test_password_is_stored_as_argon2id); opaque tokens, only SHA-256 stored; 12 h expiry; missing/invalid/expired/revoked -> 401 with UNAUTHENTICATED / SESSION_EXPIRED / SESSION_REVOKED (tests/test_auth.py) |
+| AUTH-03 | Explicit org switch checked on every protected request; previous org cache leaks nothing | 2, 8 | PARTIAL | Server: org selected explicitly via X-Org-Id on every request, membership re-checked each time (tests/test_org_context.py). Web cache isolation on org switch: phase 8 |
+| AUTH-04 | Current user + memberships endpoint; clear session-expired/forbidden UX on web and Android without losing unsynced work | 2, 8, 11 | PARTIAL | GET /api/v1/me returns user, active memberships (org, timezone, role) and session expiry. Client UX for expiry/forbidden: phases 8, 11, 12 |
+| AUTH-05 | Audit failed logins, account disabling, role changes, session revocation; never log secrets | 2 | DONE | Audited: auth.login_failed, auth.login_rate_limited, auth.logout, auth.sessions_revoked, membership.deactivated, user.deactivated, membership.role_changed. No passwords or tokens in audit or logs (test_wrong_password_is_401_and_audited_without_password, engine hide_parameters=True) |
 
 ## 6. Organization administration
 
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
-| ORG-01 | Admin manages org settings, working hours, timezone, categories, technician profiles/skills, staff activity | 2, 10 | TODO | |
-| ORG-02 | Working hours as weekday intervals (incl. weekends); holidays excluded from SLA | 2, 6 | TODO | |
-| ORG-03 | Service category: name, description, required skills, default duration, active flag | 2 | TODO | |
-| ORG-04 | Staff management assigns org roles only; no global platform admin | 2 | TODO | |
-| ORG-05 | Admin changes go to an immutable audit feed (actor, time, action, object, safe before/after) | 2 | TODO | |
+| ORG-01 | Admin manages org settings, working hours, timezone, categories, technician profiles/skills, staff activity | 2, 10 | PARTIAL | API done: /admin/settings, /working-hours, /holidays, /members, /skills, /categories, /technicians (tests/test_admin.py). Web admin UI: phase 10 |
+| ORG-02 | Working hours as weekday intervals (incl. weekends); holidays excluded from SLA | 2, 6 | PARTIAL | Weekly intervals per weekday (several per day, weekends = no rows) and holiday dates stored and editable, overlap validated (tests/test_admin.py). Used by SLA in phase 6 |
+| ORG-03 | Service category: name, description, required skills, default duration, active flag | 2 | PARTIAL | Category: name, description, required skills (same org only), default duration 30-1440 min, is_active; deactivation keeps history (tests/test_admin.py). 'Unavailable for new requests' is enforced with request creation in phase 3 |
+| ORG-04 | Staff management assigns org roles only; no global platform admin | 2 | DONE | Admins assign org roles only (ADMIN/DISPATCHER/TECHNICIAN/CUSTOMER per membership); no platform-wide admin; global account switch only via CLI (python -m app.cli set-user-active). LAST_ADMIN guard with row locks (test_two_admins_demoting_each_other_concurrently_leave_one_admin) |
+| ORG-05 | Admin changes go to an immutable audit feed (actor, time, action, object, safe before/after) | 2 | PARTIAL | Every admin change writes AuditEvent (actor, time, action, object, safe before/after, request_id, ip) in the same transaction; UPDATE/DELETE blocked by a trigger (test_audit_events_cannot_be_updated_or_deleted). Audit feed endpoint/UI: phases 6, 10 |
 
 ## 7. Properties and assets
 
@@ -227,13 +227,13 @@ Status values:
 
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
-| API-01 | Versioned REST /api/v1, machine-readable errors, OpenAPI, correct 400/401/403/404/409/422 | 1 | TODO | |
+| API-01 | Versioned REST /api/v1, machine-readable errors, OpenAPI, correct 400/401/403/404/409/422 | 1 | PARTIAL | /api/v1, OpenAPI at /docs, error envelope with codes; 400/401/403/404/409/422/429 used and tested for auth and admin endpoints |
 | API-02 | Document API for all areas (auth … audit) | 13 | TODO | |
 | API-03 | Documented idempotency for assignment, estimate decision, notes, materials, PM; same key + other payload → conflict | 5 | TODO | |
 | API-04 | Notes and materials require persistent unique client command ids (survive restarts/offline retries) | 5 | TODO | |
 | API-05 | Transitions, inventory, estimate decisions, audit are atomic; no partial effects on failure | 3–6 | TODO | |
 | API-06 | Live updates (SSE/WebSocket) per org with auth; clients refetch canonical state on reconnect | 5, 10 | TODO | |
-| API-07 | Limit page size and related-record loading; DB indexes for org/resource, filters, schedule | 2–6 | TODO | |
+| API-07 | Limit page size and related-record loading; DB indexes for org/resource, filters, schedule | 2–6 | PARTIAL | limit 1..100 (default 20) + offset validated; indexes on organization_id and FK columns of every table |
 | API-08 | GET /api/v1/health/live and /health/ready; ready is non-2xx when DB is down | 1 | DONE | ready returns 503 DB_UNAVAILABLE when DB is down: tests/test_health.py + manual docker compose stop db |
 | API-09 | docs/API.md with real examples: login, create request, assign, conflict, offline replay | 13 | TODO | |
 
@@ -241,14 +241,14 @@ Status values:
 
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
-| SEC-01 | Demonstrate server denial of cross-org access to all resource types | 2–7 | TODO | |
-| SEC-02 | Parameterized queries/ORM; validate ids, pages, filters, dates, numeric bounds | 2–6 | TODO | |
-| SEC-03 | Login rate limit; no credentials in clients; CORS allowlist; CSRF protection for cookies | 2 | TODO | |
+| SEC-01 | Demonstrate server denial of cross-org access to all resource types | 2–7 | PARTIAL | Cross-org denial tested for org settings, members, holidays, skills, categories, technicians (404) and at DB level via composite FKs. Requests, assets, assignments, estimates, materials, files, notifications, reports, audit: later phases |
+| SEC-02 | Parameterized queries/ORM; validate ids, pages, filters, dates, numeric bounds | 2–6 | PARTIAL | SQL only through SQLAlchemy with bound parameters (search uses a bound LIKE pattern); ids are UUID-typed; pages, lengths, durations and timezones validated by Pydantic |
+| SEC-03 | Login rate limit; no credentials in clients; CORS allowlist; CSRF protection for cookies | 2 | DONE | Login rate limit in PostgreSQL (per email + per IP, advisory lock against parallel guesses; tests/test_rate_limit.py); CORS allowlist from env; httpOnly SameSite=Lax cookie; CSRF: unsafe org requests need custom X-Org-Id header, login/logout check Origin (tests). Clients must not store credentials: rechecked in phases 8/11 |
 | SEC-04 | Limit body size, file count/size/type, page size; failed upload leaves no visible partial record | 5 | TODO | |
 | SEC-05 | Persistent PostgreSQL and file volumes survive container restarts | 1, 5 | TODO | |
 | SEC-06 | DB failure: readiness fails, mutations error (no false success); recovery without wiping data/drafts | 1 | TODO | |
 | SEC-07 | Multiple API workers and concurrent requests safe; no single-process memory reliance | 4, 5 | TODO | |
-| SEC-08 | Structured logs with request id; secrets stripped; safe user-facing errors | 1 | TODO | |
+| SEC-08 | Structured logs with request id; secrets stripped; safe user-facing errors | 1 | DONE | JSON logs with request_id (phase 1); SQL parameters hidden from errors (hide_parameters); unhandled errors return INTERNAL_ERROR without details; login test asserts the password never reaches logs |
 | SEC-09 | KNOWN_LIMITATIONS.md: ≥3 security/reliability risks, mitigation status, how to verify | 13 | TODO | |
 
 ## 21. Seed data and reproducible environment
@@ -257,8 +257,8 @@ Status values:
 |---|---|---|---|---|
 | SEED-01 | Deterministic seed: ≥2 orgs, 5 customers, 3 dispatchers/admins, 6 techs, 10 properties, 15 assets, 8 categories, 20 items | 7 | TODO | |
 | SEED-02 | ≥50 requests covering all statuses/priorities, assignments, conflict candidate, overdue, estimates, files, feedback, asset history | 7 | TODO | |
-| SEED-03 | ≥3 PM plans (one due), one low-stock item, one user in both orgs with different roles | 7 | TODO | |
-| SEED-04 | Re-running seed does not duplicate; deterministic ids and demo-only passwords | 7 | TODO | |
+| SEED-03 | ≥3 PM plans (one due), one low-stock item, one user in both orgs with different roles | 7 | PARTIAL | multi@demo.fixflow.local is DISPATCHER in one org and CUSTOMER in the other (tests/test_seed.py). PM plans and low-stock item: phase 7 |
+| SEED-04 | Re-running seed does not duplicate; deterministic ids and demo-only passwords | 7 | PARTIAL | Phase-2 seed is idempotent (ON CONFLICT DO NOTHING) with uuid5 ids and a documented demo-only password (tests/test_seed.py). Full data set: phase 7 |
 | SEED-05 | Commands for clean DB, migrations, seed, readiness, reset; destructive reset clearly marked, local only | 7 | TODO | |
 | SEED-06 | Dev mechanism to test offline Android and concurrent requests without external services | 7, 12 | TODO | |
 
@@ -298,8 +298,8 @@ Status values:
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
 | DOC-01 | ARCHITECTURE.md: components, DB/files, web/Android data flows, org isolation, concurrency protection | 13 | TODO | |
-| DOC-02 | API.md: endpoint overview and HTTP examples; OpenAPI available locally | 13 | TODO | |
-| DOC-03 | PRODUCT_DECISIONS.md: original feature (problem, behavior, verification) + ≥3 trade-offs | 10, 13 | TODO | |
+| DOC-02 | API.md: endpoint overview and HTTP examples; OpenAPI available locally | 13 | PARTIAL | docs/API.md: auth, /me, admin sections with real examples. Other resources follow their phases |
+| DOC-03 | PRODUCT_DECISIONS.md: original feature (problem, behavior, verification) + ≥3 trade-offs | 10, 13 | PARTIAL | docs/PRODUCT_DECISIONS.md: auth/org decisions recorded. Original feature + final trade-offs: phases 10, 13 |
 | DOC-04 | KNOWN_LIMITATIONS.md: unfinished requirements, reproducible bugs, risk mitigation | 13 | TODO | |
 | DOC-05 | VERIFICATION.md: clean start, seed, tests, Android build, end-to-end demo results | 13 | TODO | |
 | DOC-06 | AI_USAGE.md: AI assistants used and how their output was verified (written by the author) | 13 | TODO | |
