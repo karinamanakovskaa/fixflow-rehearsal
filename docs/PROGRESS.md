@@ -40,13 +40,13 @@ Status values:
 
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
-| TECH-01 | Backend: Python 3.13+, FastAPI, SQLAlchemy 2.x, PostgreSQL, Alembic, Pydantic, uv | 1 | TODO | |
-| TECH-02 | Web: stable Next.js 16.x, React, strict TypeScript, Bun, pinned lockfile | 1, 8 | TODO | |
-| TECH-03 | Android: stable Flutter/Dart, APK build, one documented state approach, local storage | 1, 11 | TODO | |
-| TECH-04 | One compose.yaml: services db, backend, web; ports 8000/3000 overridable via env | 1 | TODO | |
-| TECH-05 | Lockfiles, env templates, reproducible migrations, deterministic seed, exact install commands | 1, 7 | TODO | |
-| TECH-06 | Versioned migrations; upgrade without schema recreation; DB restart keeps data | 1 | TODO | |
-| TECH-07 | Liveness and readiness with DB check; dependency readiness without sleeps | 1 | TODO | |
+| TECH-01 | Backend: Python 3.13+, FastAPI, SQLAlchemy 2.x, PostgreSQL, Alembic, Pydantic, uv | 1 | DONE | backend/pyproject.toml + uv.lock; Python 3.13, FastAPI, SQLAlchemy 2, psycopg 3, Alembic, pydantic-settings; ty pinned 0.0.102 |
+| TECH-02 | Web: stable Next.js 16.x, React, strict TypeScript, Bun, pinned lockfile | 1, 8 | PARTIAL | Next.js 16.4.6, React 19.3, TS 5.9.3 strict, Bun 1.4.4, bun.lock committed; real UI comes in phases 8-10 |
+| TECH-03 | Android: stable Flutter/Dart, APK build, one documented state approach, local storage | 1, 11 | TODO | Flutter not installed yet; mobile skeleton is a separate step |
+| TECH-04 | One compose.yaml: services db, backend, web; ports 8000/3000 overridable via env | 1 | DONE | compose.yaml: db, backend, web; API_PORT/WEB_PORT/DB_PORT from .env; checked manually with docker compose up --build -d |
+| TECH-05 | Lockfiles, env templates, reproducible migrations, deterministic seed, exact install commands | 1, 7 | PARTIAL | uv.lock, bun.lock, .env.example, Alembic migrations done; pubspec.lock (phase 11) and deterministic seed (phase 7) pending |
+| TECH-06 | Versioned migrations; upgrade without schema recreation; DB restart keeps data | 1 | DONE | Alembic revision 0001_extensions runs on backend start (alembic upgrade head, idempotent); named volume pgdata keeps data across db restart (manual check: alembic_version survives docker compose stop/start db) |
+| TECH-07 | Liveness and readiness with DB check; dependency readiness without sleeps | 1 | DONE | /health/live and /health/ready (SELECT 1); compose depends_on service_healthy + healthchecks, no sleeps; tests/test_health.py |
 | TECH-08 | Open-source libraries allowed; architecture is a coherent own implementation | 13 | TODO | |
 
 ## 4. Data and domain model
@@ -234,7 +234,7 @@ Status values:
 | API-05 | Transitions, inventory, estimate decisions, audit are atomic; no partial effects on failure | 3–6 | TODO | |
 | API-06 | Live updates (SSE/WebSocket) per org with auth; clients refetch canonical state on reconnect | 5, 10 | TODO | |
 | API-07 | Limit page size and related-record loading; DB indexes for org/resource, filters, schedule | 2–6 | TODO | |
-| API-08 | GET /api/v1/health/live and /health/ready; ready is non-2xx when DB is down | 1 | TODO | |
+| API-08 | GET /api/v1/health/live and /health/ready; ready is non-2xx when DB is down | 1 | DONE | ready returns 503 DB_UNAVAILABLE when DB is down: tests/test_health.py + manual docker compose stop db |
 | API-09 | docs/API.md with real examples: login, create request, assign, conflict, offline replay | 13 | TODO | |
 
 ## 20. Security, privacy, reliability
@@ -287,7 +287,7 @@ Status values:
 | QA-02 | Web tests: required fields, request search/filter, protected route/action, refresh after mutation | 8–10 | TODO | |
 | QA-03 | Flutter tests: assignment display, offline queue persists across restart, idempotent replay, sync conflict | 11, 12 | TODO | |
 | QA-04 | Locally runnable tests for main scenarios with real assertions | 2–12 | TODO | |
-| QA-05 | Verification commands per component; scripts/verify-all.sh runs all three and fails on error | 1, 13 | TODO | |
+| QA-05 | Verification commands per component; scripts/verify-all.sh runs all three and fails on error | 1, 13 | PARTIAL | scripts/verify-all.sh runs backend and web checks and fails on first error; mobile block added in phase 11 |
 | QA-06 | web/package.json scripts lint, typecheck, test:ci, build work; no empty stub tests | 8 | TODO | |
 | QA-07 | Checks need no closed keys/paid services; backend tests use TEST_DATABASE_URL, never touch production DB | 1 | TODO | |
 | QA-08 | scripts/smoke.sh: real HTTP lifecycle + at least one expected denial/conflict; non-zero exit on surprise | 7 | TODO | |
@@ -314,7 +314,7 @@ Status values:
 | DEL-01 | All code in the shared repo; organizers' root README, requirements, CI untouched | 13 | TODO | |
 | DEL-02 | Exactly one root folder named name-surname (karina-manakovskaia); everything inside it | 13 | TODO | |
 | DEL-03 | Branch submission/karina-manakovskaia; PR into main; do not merge | 13 | TODO | |
-| DEL-04 | Required folder structure (README, compose.yaml, backend, web, mobile, scripts, docs, .env.example) | 1–13 | TODO | |
+| DEL-04 | Required folder structure (README, compose.yaml, backend, web, mobile, scripts, docs, .env.example) | 1–13 | PARTIAL | README, compose.yaml, backend/, web/, scripts/verify-all.sh, .env.example exist; mobile/, smoke.sh and docs/* files pending |
 | DEL-05 | All setup/run instructions in personal README; YouTube link at the top | 13 | TODO | |
 | DEL-06 | Last commit pushed and non-draft PR opened before Sun 18:00; PR not merged | 13 | TODO | |
 | DEL-07 | PR title "FixFlow: Karina Manakovskaia"; description links README, video, run/verify steps, honest done/not-done list | 13 | TODO | |
