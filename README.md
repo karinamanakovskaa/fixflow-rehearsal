@@ -66,6 +66,16 @@ Plain HTTP is allowed only in the debug build (`android/app/src/debug/AndroidMan
 The APK contains no secrets: the only configuration is the API address.
 State management: Riverpod (one approach for the whole app).
 
+## Demo data
+
+```bash
+docker compose exec backend uv run python -m app.cli seed               # safe to repeat
+docker compose exec backend uv run python -m app.cli reset-demo --yes   # DESTRUCTIVE, local DB only
+```
+
+Accounts (all with the DEMO-ONLY password `demo-pass-2026`), the requests prepared for the demo
+and every command: [docs/DEMO.md](docs/DEMO.md).
+
 ## Verification
 
 ```bash
@@ -80,6 +90,13 @@ It starts the `db` service if needed (`docker compose up -d --wait db`), then ru
 - mobile: `flutter pub get`, `dart format --set-exit-if-changed`, `flutter analyze`, `flutter test`,
   `flutter build apk --debug` (needs Flutter and the Android SDK on the host).
 
+Against the running, seeded stack:
+
+```bash
+./scripts/smoke.sh       # full lifecycle to CLOSED + expected 403/404/409; exit 1 on surprises
+./scripts/race-demo.sh   # parallel assignments, write-offs and offline replays
+```
+
 Recorded results: [docs/VERIFICATION.md](docs/VERIFICATION.md). Requirement status:
 [docs/PROGRESS.md](docs/PROGRESS.md).
 
@@ -89,7 +106,7 @@ Recorded results: [docs/VERIFICATION.md](docs/VERIFICATION.md). Requirement stat
 backend/   FastAPI app (app/), Alembic migrations (alembic/), tests (tests/), Dockerfile
 web/       Next.js app (src/), Vitest tests, Dockerfile
 mobile/    Flutter Android app (lib/, test/, android/)
-scripts/   verify-all.sh
-docs/      progress tracker and verification log
+scripts/   verify-all.sh, smoke.sh, race-demo.sh
+docs/      API, demo guide, decisions, limitations, progress tracker, verification log
 compose.yaml, .env.example
 ```

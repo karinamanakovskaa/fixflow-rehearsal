@@ -22,13 +22,145 @@ REST under `/api/v1`. Interactive OpenAPI: <http://localhost:8000/docs>.
   | 401 | no, invalid, expired or revoked session; bad login | `UNAUTHENTICATED`, `SESSION_EXPIRED`, `SESSION_REVOKED`, `INVALID_CREDENTIALS`, `ACCOUNT_DISABLED` |
   | 403 | same org, role not allowed; foreign browser origin | `FORBIDDEN_ROLE`, `ORIGIN_NOT_ALLOWED` |
   | 404 | not found **or belongs to another org** | `ORG_NOT_FOUND`, `NOT_FOUND`, `SKILL_NOT_FOUND` |
-  | 409 | conflict with existing data | `LAST_ADMIN`, `HOLIDAY_EXISTS`, `MEMBERSHIP_EXISTS`, `CONSTRAINT_VIOLATION` |
+  | 409 | conflict with existing data; a race PostgreSQL aborted (retry after reload) | `LAST_ADMIN`, `HOLIDAY_EXISTS`, `MEMBERSHIP_EXISTS`, `CONSTRAINT_VIOLATION`, `CONCURRENT_UPDATE` |
   | 413 | body or file too large | `PAYLOAD_TOO_LARGE`, `FILE_TOO_LARGE` |
   | 422 | validation failed | `VALIDATION_ERROR`, `PASSWORD_REQUIRED` |
   | 429 | too many failed logins | `RATE_LIMITED` |
 
 - **Pagination.** `?limit=` (1–100, default 20) and `?offset=` (≥ 0). Response:
   `{"items": [...], "total": 42, "limit": 20, "offset": 0}`.
+
+## Worked examples (API-09)
+
+Captured with `curl` from the compose stack on 2026-11-13 after `docker compose down -v`,
+`up --build -d` and `python -m app.cli seed` (demo data, DEMO-ONLY password). Ids are real
+values from that run; the session token is shortened. Long responses are trimmed with `…`.
+Every request after login sends `Authorization: Bearer $TOKEN` and `X-Org-Id: $ORG`.
+
+### 1. Log in (as the Android app does)
+
+```bash
+curl -s -X POST http://localhost:8000/api/v1/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"customer.a@demo.fixflow.local","password":"demo-pass-2026","client":"mobile"}'
+```
+
+```json
+HTTP 200
+{"user":{"id":"d35199c0-a1a7-583f-b629-57a063be531a","email":"customer.a@demo.fixflow.local","full_name":"Kanykei Customer"},
+ "memberships":[{"membership_id":"bd8e183b-3e01-55cf-a0b0-c54d00470d90","organization_id":"eaec3484-2300-5aa5-8015-efd056c869d8",
+   "organization_name":"Ala-Too Facility Service","organization_slug":"alatoo-service","timezone":"Asia/Bishkek","role":"CUSTOMER"}],
+ "session":{"client":"mobile","expires_at":"2026-11-14T03:27:00.444749Z"},
+ "token":"Rid5qF5g…"}
+```
+
+A browser sends `"client":"web"` instead and receives the httpOnly cookie `fixflow_session`
+(no token in the body).
+
+### 2. Create a request (customer)
+
+```bash
+curl -s -X POST http://localhost:8000/api/v1/requests \
+  -H "Authorization: Bearer $TOKEN" -H "X-Org-Id: eaec3484-2300-5aa5-8015-efd056c869d8" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Lamp in the cafe hall flickers",
+       "description":"The pendant lamp above table 5 flickers all evening.",
+       "category_id":"2b687aff-b684-5b12-828b-cb5fb92b16d8",
+       "property_id":"8c4f77d2-c72e-5f8a-90af-d82dcdc469c9","priority":"NORMAL"}'
+```
+
+```json
+HTTP 201
+{"id":"224a099b-4186-4ff9-b2b3-f87662ab2471","title":"Lamp in the cafe hall flickers","status":"SUBMITTED","priority":"NORMAL",
+ "category":{"id":"2b687aff-b684-5b12-828b-cb5fb92b16d8","name":"Electrical repair"},
+ "property":{"id":"8c4f77d2-c72e-5f8a-90af-d82dcdc469c9","name":"Navat Cafe, Main Hall","address":"Kievskaya St 77, Bishkek", …},
+ "current_assignment":null,"created_at":"2026-11-13T15:27:02.954840Z",
+ "sla":{"status":"ON_TRACK","priority":"NORMAL","budget_seconds":86400,"used_seconds":0,
+        "due_at":"2026-11-18T09:00:00Z","at_risk_at":"2026-11-17T12:00:00Z","paused":false,"timezone":"Asia/Bishkek", …},
+ "allowed_actions":[{"action":"transition","to_status":"CANCELED", …},{"action":"add_note", …}], …}
+```
+
+Created on Friday 21:27 Bishkek time, so the 24 working hours of NORMAL start on Monday 09:00
+and end on Wednesday 15:00 local = `09:00Z`.
+
+### 3. Assign a technician (dispatcher, after `TRIAGED`)
+
+```bash
+curl -s -X POST http://localhost:8000/api/v1/requests/224a099b-4186-4ff9-b2b3-f87662ab2471/assignment \
+  -H "Authorization: Bearer $DISPATCHER" -H "X-Org-Id: $ORG" \
+  -H 'Idempotency-Key: assign-224a099b-1' -H 'Content-Type: application/json' \
+  -d '{"technician_id":"b1fcc46b-683c-547d-92ea-9663cd8cab26",
+       "start_at":"2027-01-12T11:00:00+06:00","end_at":"2027-01-12T12:30:00+06:00"}'
+```
+
+```json
+HTTP 201
+{"id":"224a099b-4186-4ff9-b2b3-f87662ab2471","status":"SCHEDULED",
+ "current_assignment":{"id":"cad69648-b8d5-4c86-8bba-b1a60364d563","technician_id":"b1fcc46b-683c-547d-92ea-9663cd8cab26",
+   "technician_name":"Timur Technician","start_at":"2027-01-12T05:00:00Z","end_at":"2027-01-12T06:30:00Z","status":"SCHEDULED"}, …}
+```
+
+The same command sent again with the same `Idempotency-Key` (a retry after a timeout) returns
+`HTTP 201` with the identical body and creates nothing. The same key with another body:
+
+```json
+HTTP 409
+{"error":{"code":"IDEMPOTENCY_KEY_REUSED","message":"This command id was already used for a different command",
+  "details":{"scope":"assignment.create"},"request_id":"12765a4e3f2d4854a9be12934608e3ae"}}
+```
+
+### 4. Conflict: the same technician at an overlapping time
+
+A second triaged request (`94b0a7e6-73f4-43c9-b5a2-92b330362788`), 12:00–13:00 the same day:
+
+```bash
+curl -s -X POST http://localhost:8000/api/v1/requests/94b0a7e6-73f4-43c9-b5a2-92b330362788/assignment \
+  -H "Authorization: Bearer $DISPATCHER" -H "X-Org-Id: $ORG" -H 'Content-Type: application/json' \
+  -d '{"technician_id":"b1fcc46b-683c-547d-92ea-9663cd8cab26",
+       "start_at":"2027-01-12T12:00:00+06:00","end_at":"2027-01-12T13:00:00+06:00"}'
+```
+
+```json
+HTTP 409
+{"error":{"code":"ASSIGNMENT_CONFLICT","message":"The technician already has a visit at this time",
+  "details":{"rejections":[{"code":"OVERLAPS_ASSIGNMENT","message":"The technician already has a visit at this time",
+    "details":{"assignments":[{"id":"cad69648-b8d5-4c86-8bba-b1a60364d563",
+      "start_at":"2027-01-12T05:00:00+00:00","end_at":"2027-01-12T06:30:00+00:00"}]}}]},
+  "request_id":"2505a2f740df4d3289996e2bc8d0d0d0"}}
+```
+
+When two dispatchers send overlapping assignments at the same moment, the database decides:
+one gets `201`, the other this `409` (`./scripts/race-demo.sh` shows it with 10 parallel calls).
+
+### 5. Replay of an offline command (technician, request `IN_PROGRESS`)
+
+The Android outbox stores every command with a `client_command_id` and resends it after a lost
+connection. Sending it twice:
+
+```bash
+curl -s -X POST http://localhost:8000/api/v1/requests/224a099b-4186-4ff9-b2b3-f87662ab2471/notes \
+  -H "Authorization: Bearer $TECHNICIAN" -H "X-Org-Id: $ORG" -H 'Content-Type: application/json' \
+  -d '{"body":"Replaced the starter of the pendant lamp.","visibility":"PUBLIC",
+       "client_command_id":"6b0f3c56-2f43-4d8e-9a51-0d3c2a7e9b11"}'
+```
+
+```json
+HTTP 201   (first call)
+HTTP 201   (replay: the same note, nothing new is stored)
+{"id":"10b952fc-8da9-4bfa-91e0-77b5b3077f5f","request_id":"224a099b-4186-4ff9-b2b3-f87662ab2471","kind":"NOTE",
+ "visibility":"PUBLIC","body":"Replaced the starter of the pendant lamp.","author_name":"Timur Technician",
+ "created_at":"2026-11-13T15:27:25.452178Z","attachments":[]}
+```
+
+The same `client_command_id` with different text (the client has a bug or the id was reused):
+
+```json
+HTTP 409
+{"error":{"code":"IDEMPOTENCY_KEY_REUSED","message":"This command id was already used for a different command",
+  "details":{"scope":"note.create"},"request_id":"ac63446576564f51825284c7046b8905"}}
+```
+
+Material write-offs (`POST /requests/{id}/materials`) and photo uploads behave the same way.
+`./scripts/smoke.sh` repeats steps 1–5 and the rest of the lifecycle against a running stack.
 
 ## Auth and current user
 

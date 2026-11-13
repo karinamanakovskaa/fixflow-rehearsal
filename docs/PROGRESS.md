@@ -44,7 +44,7 @@ Status values:
 | TECH-02 | Web: stable Next.js 16.x, React, strict TypeScript, Bun, pinned lockfile | 1, 8 | PARTIAL | Next.js 16.4.6, React 19.3, TS 5.9.3 strict, Bun 1.4.4, bun.lock committed; real UI comes in phases 8-10 |
 | TECH-03 | Android: stable Flutter/Dart, APK build, one documented state approach, local storage | 1, 11 | PARTIAL | Phase 1b: Flutter 3.50 stable app in mobile/, `flutter build apk --debug` works, Riverpod is the single state approach (docs/PRODUCT_DECISIONS.md). Local job storage (sqflite) comes in phase 12 |
 | TECH-04 | One compose.yaml: services db, backend, web; ports 8000/3000 overridable via env | 1 | DONE | compose.yaml: db, backend, web; API_PORT/WEB_PORT/DB_PORT from .env; checked manually with docker compose up --build -d |
-| TECH-05 | Lockfiles, env templates, reproducible migrations, deterministic seed, exact install commands | 1, 7 | PARTIAL | uv.lock, bun.lock, .env.example, Alembic migrations done; pubspec.lock (phase 11) and deterministic seed (phase 7) pending |
+| TECH-05 | Lockfiles, env templates, reproducible migrations, deterministic seed, exact install commands | 1, 7 | PARTIAL | uv.lock, bun.lock, .env.example, Alembic migrations; deterministic seed with uuid5 ids (phase 7, tests/test_seed_requests.py::test_second_seed_run_changes_nothing); pubspec.lock pending (phase 11) |
 | TECH-06 | Versioned migrations; upgrade without schema recreation; DB restart keeps data | 1 | DONE | Alembic revision 0001_extensions runs on backend start (alembic upgrade head, idempotent); named volume pgdata keeps data across db restart (manual check: alembic_version survives docker compose stop/start db) |
 | TECH-07 | Liveness and readiness with DB check; dependency readiness without sleeps | 1 | DONE | /health/live and /health/ready (SELECT 1); compose depends_on service_healthy + healthchecks, no sleeps; tests/test_health.py |
 | TECH-08 | Open-source libraries allowed; architecture is a coherent own implementation | 13 | TODO | |
@@ -221,7 +221,7 @@ Status values:
 | REPORT-03 | Technician utilization = scheduled minutes / available minutes of active techs; timezone-correct | 6 | DONE | domain/utilization.py (pure, DST-safe; tests/test_utilization_domain.py) + GET /reports/utilization; inactive technicians excluded; not capped at 100%, flagged `overloaded`; methodology in PRODUCT_DECISIONS and in the response (test_utilization_exact_minutes_and_methodology) |
 | REPORT-04 | Approved estimate totals and used material cost for period (not called revenue) | 6, 10 | PARTIAL | GET /reports/costs: integer tyiyn sums of APPROVED estimates decided in the period and of material write-offs (test_costs_in_tyiyn). Web display: phase 10 |
 | REPORT-05 | Filters by dates, categories, technicians; metrics computed from DB | 6, 10 | PARTIAL | Every report takes date_from/date_to, category_id, property_id, technician_id; computed by SQL from the DB (test_daily_filters_by_category_property_and_technician, test_utilization_filters_and_pages, test_dashboard_filters). Web filters: phase 10 |
-| REPORT-06 | Server pagination with documented page limit; seed covers filters, empty states, multiple pages | 3–7 | PARTIAL | limit (max 100) + offset on plans, plan history, utilization rows and the audit feed (documented in docs/API.md); empty period tested. Seed data for filters/pages: phase 7 |
+| REPORT-06 | Server pagination with documented page limit; seed covers filters, empty states, multiple pages | 3–7 | PARTIAL | limit (max 100) + offset on plans, plan history, utilization rows and the audit feed (docs/API.md); empty period tested. Phase 7 seed: 39 Ala-Too and 17 Issyk-Kul requests (2 pages at the default limit of 20), every status/priority for filters. Web paging UI: phases 8–10 |
 
 ## 19. API and integration
 
@@ -235,7 +235,7 @@ Status values:
 | API-06 | Live updates (SSE/WebSocket) per org with auth; clients refetch canonical state on reconnect | 5, 10 | PARTIAL | Server done: GET /api/v1/events/stream (SSE) with session + membership check (401/404), events per org filtered per user (staff / customer / assigned technician / recipient), session re-checked at every heartbeat (session_ended), `ready`/`resync` tell clients to refetch; cross-worker fan-out with PostgreSQL LISTEN/NOTIFY (tests/test_events.py incl. a real uvicorn server). Client refetch on reconnect: web phase 10, Android phase 11 |
 | API-07 | Limit page size and related-record loading; DB indexes for org/resource, filters, schedule | 2–6 | PARTIAL | limit 1..100 (default 20) + offset on every list; related rows of request lists loaded in batches (no N+1); indexes on organization_id/FKs plus request filters, status history, asset history and active assignment (migration 0003). Schedule indexes: phase 4 |
 | API-08 | GET /api/v1/health/live and /health/ready; ready is non-2xx when DB is down | 1 | DONE | ready returns 503 DB_UNAVAILABLE when DB is down: tests/test_health.py + manual docker compose stop db |
-| API-09 | docs/API.md with real examples: login, create request, assign, conflict, offline replay | 13 | TODO | |
+| API-09 | docs/API.md with real examples: login, create request, assign, conflict, offline replay | 13 | DONE | docs/API.md "Worked examples": login, create request, assignment (+ Idempotency-Key replay and reuse), 409 ASSIGNMENT_CONFLICT, offline note replay and 409 IDEMPOTENCY_KEY_REUSED - captured with curl from the compose stack on 2026-11-13; the same flow is repeated by scripts/smoke.sh |
 
 ## 20. Security, privacy, reliability
 
@@ -247,7 +247,7 @@ Status values:
 | SEC-04 | Limit body size, file count/size/type, page size; failed upload leaves no visible partial record | 5 | DONE | ASGI middleware: JSON bodies ≤ 1 MiB, multipart ≤ 10.25 MiB, also for chunked bodies (413 PAYLOAD_TOO_LARGE; tests/test_openapi_and_limits.py); file ≤ 10 MiB (413), JPEG/PNG/WebP only, ≤ 3 request photos, ≤ 3 attachments per note; page size ≤ 100; the row is inserted only after the file is fully written (temp name + fsync + rename) and a failed transaction deletes the file (test_failed_upload_leaves_no_row_and_no_file) |
 | SEC-05 | Persistent PostgreSQL and file volumes survive container restarts | 1, 5 | DONE | Named volumes `pgdata` and `uploads` in compose.yaml. Manual checks: data survives `docker compose stop/start db` (phase 1); an uploaded photo is still served after `docker compose restart backend` and after `docker compose up --build` (VERIFICATION phase 5b) |
 | SEC-06 | DB failure: readiness fails, mutations error (no false success); recovery without wiping data/drafts | 1 | TODO | |
-| SEC-07 | Multiple API workers and concurrent requests safe; no single-process memory reliance | 4, 5 | PARTIAL | Request transitions: row locks (tests/test_transition_concurrency.py). Assignments: EXCLUDE constraint. Inventory: conditional UPDATE. Estimate decisions: conditional UPDATE. Idempotency: DB table + advisory lock. Photo limit: request row lock (test_parallel_uploads_never_exceed_three_photos). Live events: PostgreSQL LISTEN/NOTIFY, one listener per worker (test_event_reaches_every_worker_only_after_commit); the in-memory queues only carry hints. PM, SLA: phase 6 |
+| SEC-07 | Multiple API workers and concurrent requests safe; no single-process memory reliance | 4, 5 | DONE | All decisions in PostgreSQL: transitions (row locks, test_transition_concurrency.py); assignments (technician row FOR NO KEY UPDATE + EXCLUDE; 10 parallel calls over 2 uvicorn workers in scripts/race-demo.sh); inventory (conditional UPDATE); estimate decisions (conditional UPDATE); idempotency (table + advisory lock); PM (UNIQUE + ON CONFLICT); SLA escalation (UNIQUE); live events (LISTEN/NOTIFY). PostgreSQL deadlock/serialization aborts -> 409 CONCURRENT_UPDATE, never 500 (tests/test_error_handlers.py) |
 | SEC-08 | Structured logs with request id; secrets stripped; safe user-facing errors | 1 | DONE | JSON logs with request_id (phase 1); SQL parameters hidden from errors (hide_parameters); unhandled errors return INTERNAL_ERROR without details; login test asserts the password never reaches logs |
 | SEC-09 | KNOWN_LIMITATIONS.md: ≥3 security/reliability risks, mitigation status, how to verify | 13 | TODO | |
 
@@ -255,12 +255,12 @@ Status values:
 
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
-| SEED-01 | Deterministic seed: ≥2 orgs, 5 customers, 3 dispatchers/admins, 6 techs, 10 properties, 15 assets, 8 categories, 20 items | 7 | TODO | |
-| SEED-02 | ≥50 requests covering all statuses/priorities, assignments, conflict candidate, overdue, estimates, files, feedback, asset history | 7 | TODO | |
-| SEED-03 | ≥3 PM plans (one due), one low-stock item, one user in both orgs with different roles | 7 | PARTIAL | multi@demo.fixflow.local is DISPATCHER in one org and CUSTOMER in the other (tests/test_seed.py). PM plans and low-stock item: phase 7 |
-| SEED-04 | Re-running seed does not duplicate; deterministic ids and demo-only passwords | 7 | PARTIAL | Phase-2 seed is idempotent (ON CONFLICT DO NOTHING) with uuid5 ids and a documented demo-only password (tests/test_seed.py). Full data set: phase 7 |
-| SEED-05 | Commands for clean DB, migrations, seed, readiness, reset; destructive reset clearly marked, local only | 7 | TODO | |
-| SEED-06 | Dev mechanism to test offline Android and concurrent requests without external services | 7, 12 | TODO | |
+| SEED-01 | Deterministic seed: ≥2 orgs, 5 customers, 3 dispatchers/admins, 6 techs, 10 properties, 15 assets, 8 categories, 20 items | 7 | DONE | backend/app/seed_data.py (owner) + app/seeding/: 2 orgs, 6 customers, 5 dispatchers/admins, 6 techs, 10 properties, 15 assets, 8 categories, 20 items (tests/test_seed_requests.py::test_reference_volumes_meet_seed_01_and_03) |
+| SEED-02 | ≥50 requests covering all statuses/priorities, assignments, conflict candidate, overdue, estimates, files, feedback, asset history | 7 | DONE | 55 scenario requests + generated PM requests: all 10 statuses, 3 priorities, visits, conflict candidate, AT_RISK/OVERDUE, estimate versions, write-offs, notes, real PNG files, feedback, asset history. Every history step is checked against lifecycle_rules; checked at 5 different "now" moments (test_seed_is_complete_and_consistent_at); demo requests work through the API (test_demo_requests_are_usable_through_the_api); docs/DEMO.md |
+| SEED-03 | ≥3 PM plans (one due), one low-stock item, one user in both orgs with different roles | 7 | DONE | 3 maintenance plans, the weekly one is due (pm-generate creates >= 1, checked at every moment); EL-CB16, PL-SEAL, EV-LAMP below the threshold; multi@demo.fixflow.local is DISPATCHER and CUSTOMER (tests/test_seed.py, tests/test_seed_requests.py) |
+| SEED-04 | Re-running seed does not duplicate; deterministic ids and demo-only passwords | 7 | DONE | uuid5 ids for every seeded row; second run inserts nothing and changes no stock (test_second_seed_run_changes_nothing; CLI run twice in docs/VERIFICATION.md); DEMO-ONLY password documented in seed_data.py and docs/DEMO.md |
+| SEED-05 | Commands for clean DB, migrations, seed, readiness, reset; destructive reset clearly marked, local only | 7 | DONE | docs/DEMO.md command table: clean DB (down -v), up --wait, migrations, seed, readiness, reset. `app.cli reset-demo` needs --yes and refuses non-local hosts (tests/test_cli_reset.py); verified in the container |
+| SEED-06 | Dev mechanism to test offline Android and concurrent requests without external services | 7, 12 | PARTIAL | scripts/race-demo.sh: parallel assignments, stock write-offs and offline note replays against the running stack, standard-library Python, no external services (5 runs green, docs/VERIFICATION.md). Android-side offline testing: phase 12 |
 
 ## 22. End-to-end acceptance scenarios
 
@@ -283,14 +283,14 @@ Status values:
 
 | ID | Requirement (short) | Phase | Status | Notes |
 |---|---|---|---|---|
-| QA-01 | Backend tests: transitions, isolation, estimate versions/races, schedule overlap/concurrency, idempotency, inventory races, SLA holidays, PM dedup, file protection | 2–7 | TODO | |
+| QA-01 | Backend tests: transitions, isolation, estimate versions/races, schedule overlap/concurrency, idempotency, inventory races, SLA holidays, PM dedup, file protection | 2–7 | DONE | Map of topics to tests in docs/VERIFICATION.md (phase 7): transitions (test_transitions_api, test_lifecycle_rules), isolation (test_org_context + per-resource 404 tests), estimate versions/races (test_estimates_api, test_estimate_concurrency), schedule overlap/concurrency (test_scheduling_api, test_assignment_concurrency), idempotency + mismatched payload (test_idempotency, test_notes_api, test_inventory_api), inventory races (test_inventory_concurrency), SLA with holidays (test_sla_domain, test_sla_api), PM dedup (test_pm_generate), file protection (test_files_api). 876 tests pass |
 | QA-02 | Web tests: required fields, request search/filter, protected route/action, refresh after mutation | 8–10 | TODO | |
 | QA-03 | Flutter tests: assignment display, offline queue persists across restart, idempotent replay, sync conflict | 11, 12 | TODO | |
-| QA-04 | Locally runnable tests for main scenarios with real assertions | 2–12 | TODO | |
+| QA-04 | Locally runnable tests for main scenarios with real assertions | 2–12 | PARTIAL | Backend: 876 pytest tests with real assertions against PostgreSQL, plus scripts/smoke.sh and scripts/race-demo.sh. Web (phases 8–10) and mobile (11–12) tests pending |
 | QA-05 | Verification commands per component; scripts/verify-all.sh runs all three and fails on error | 1, 13 | PARTIAL | scripts/verify-all.sh runs backend, web and mobile checks (incl. `flutter build apk --debug`) and stops at the first error. Final full run is recorded in phase 13 |
 | QA-06 | web/package.json scripts lint, typecheck, test:ci, build work; no empty stub tests | 8 | TODO | |
-| QA-07 | Checks need no closed keys/paid services; backend tests use TEST_DATABASE_URL, never touch production DB | 1 | TODO | |
-| QA-08 | scripts/smoke.sh: real HTTP lifecycle + at least one expected denial/conflict; non-zero exit on surprise | 7 | TODO | |
+| QA-07 | Checks need no closed keys/paid services; backend tests use TEST_DATABASE_URL, never touch production DB | 1 | DONE | No keys, network or paid services in any check. Tests read TEST_DATABASE_URL and refuse to start unless the database name ends in _test (tests/conftest.py); reset-demo refuses non-local hosts |
+| QA-08 | scripts/smoke.sh: real HTTP lifecycle + at least one expected denial/conflict; non-zero exit on surprise | 7 | DONE | scripts/smoke.sh -> smoke.py: readiness, 401, login, create -> TRIAGED -> assign -> ACCEPTED -> IN_PROGRESS -> note/photo -> COMPLETED -> CLOSED; expected 403 role, 409 illegal transition, 409 ASSIGNMENT_CONFLICT, idempotent replay + 409 reuse, 404 other org; exit 1 on any surprise (checked with a wrong API_BASE_URL) |
 | QA-09 | docs/VERIFICATION.md: commands actually run, results, remaining failures | 13 | TODO | |
 
 ## 24. Documentation
@@ -314,7 +314,7 @@ Status values:
 | DEL-01 | All code in the shared repo; organizers' root README, requirements, CI untouched | 13 | TODO | |
 | DEL-02 | Exactly one root folder named name-surname (karina-manakovskaia); everything inside it | 13 | TODO | |
 | DEL-03 | Branch submission/karina-manakovskaia; PR into main; do not merge | 13 | TODO | |
-| DEL-04 | Required folder structure (README, compose.yaml, backend, web, mobile, scripts, docs, .env.example) | 1–13 | PARTIAL | README, compose.yaml, backend/, web/, mobile/, scripts/verify-all.sh, .env.example exist; smoke.sh and the remaining docs/* files pending |
+| DEL-04 | Required folder structure (README, compose.yaml, backend, web, mobile, scripts, docs, .env.example) | 1–13 | PARTIAL | README, compose.yaml, backend/, web/, mobile/, scripts/verify-all.sh, scripts/smoke.sh, .env.example exist; ARCHITECTURE.md and AI_USAGE.md pending (phase 13) |
 | DEL-05 | All setup/run instructions in personal README; YouTube link at the top | 13 | TODO | |
 | DEL-06 | Last commit pushed and non-draft PR opened before Sun 18:00; PR not merged | 13 | TODO | |
 | DEL-07 | PR title "FixFlow: Karina Manakovskaia"; description links README, video, run/verify steps, honest done/not-done list | 13 | TODO | |

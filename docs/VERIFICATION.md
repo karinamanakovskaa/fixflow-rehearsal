@@ -489,3 +489,150 @@ Then `docker compose up --build --force-recreate -d backend` → the same file s
 Swagger: open <http://localhost:8000/docs>, **Authorize** → `bearerAuth` → paste the `token` from
 `POST /api/v1/auth/login` with `"client": "mobile"`; protected endpoints then work from the page
 (plus the `X-Org-Id` parameter).
+
+## Phase 7 — demo seed, smoke test, race demo, final backend check (2026-11-13)
+
+### Flaky assignment race (`test_many_parallel_attempts_on_one_slot_exactly_one_wins`)
+
+30 runs of the test alone passed, but the PostgreSQL log of earlier runs showed the cause:
+
+```text
+ERROR:  deadlock detected
+DETAIL:  Process 50208 waits for ShareLock on transaction 134330; blocked by process 50199.
+         Process 50199 waits for ShareLock on transaction 134331; blocked by process 50208.
+CONTEXT: while checking exclusion constraint on tuple (2,1) in relation "assignments"
+```
+
+Six parallel inserts of overlapping visits (technician row only `FOR SHARE`) waited for each
+other inside the GiST EXCLUDE check; PostgreSQL aborted one with `40P01`, an `OperationalError`
+the code did not map, so the API answered 500. A real race in the code, not in the test (the
+test was not changed). Fix: the technician row is locked `FOR NO KEY UPDATE`, and `40P01` /
+`40001` are mapped to `409 CONCURRENT_UPDATE` (docs/PRODUCT_DECISIONS.md, "Concurrency fixes").
+After the fix:
+
+```text
+single test passed=30/30
+tests/test_assignment_concurrency.py + tests/test_scheduling_api.py: passed 10/10 (44 tests each)
+new "deadlock detected" lines in the DB log: 0
+```
+
+### Automated
+
+```text
+$ cd backend && uv run ruff check . && uv run ruff format --check . && uv run ty check . && uv run pytest -q
+All checks passed!
+144 files already formatted
+All checks passed!
+876 passed, 1 warning in 248.44s (0:04:08)
+```
+
+New tests: `tests/test_seed_requests.py` (volumes; every status, priority and SLA state;
+every history step legal for the actor's role; files on disk are real images; estimate
+versions; the video requests; idempotent second run - checked at five "now" moments: Wednesday
+morning, Friday evening, Saturday, Monday before work, the org holiday),
+`tests/test_cli_reset.py` (no `--yes` -> refused, remote host -> refused, local reset wipes
+changes and uploads and seeds again), `tests/test_error_handlers.py` (deadlock /
+serialization failure -> 409, other DB errors stay 500 without leaking SQL),
+`tests/test_sla_domain.py::test_instant_before_*` (counting working time backwards).
+
+The seeding test with "Monday before work" first failed: the visit wanted for "yesterday"
+fell on Thursday 19 Nov, when the auto-picked technician is on vacation, and the slot search
+walked past the request's creation. The loader now searches days around the wanted one inside
+the allowed range and tries every qualified technician.
+
+### QA-01 coverage map
+
+| Topic | Tests |
+|---|---|
+| Transition rights | `test_lifecycle_rules.py::test_every_combination_matches_the_spec`, `test_transitions_api.py` (every allowed move, every move outside the table -> 409, every wrong role -> 403, only the assigned technician, completion note/photo) |
+| Org isolation | `test_org_context.py::test_other_org_is_404_and_does_not_leak`, per-resource 404 tests in requests, scheduling, inventory, estimates, maintenance, files, reports |
+| Estimate versions and approval races | `test_estimates_api.py::test_new_version_supersedes_the_old_one_when_submitted`, `test_estimate_concurrency.py::test_approve_and_reject_at_the_same_time_exactly_one_wins` |
+| Schedule overlap, concurrent assignment | `test_scheduling_api.py::test_overlapping_visit_of_the_same_technician_is_409`, `test_assignment_concurrency.py` (4 tests) |
+| Idempotency and mismatched payload | `test_idempotency.py::test_same_key_with_another_payload_is_a_conflict`, `test_notes_api.py`, `test_inventory_api.py::test_retried_write_off_does_not_reduce_stock_twice`, `test_files_api.py::test_upload_is_idempotent_by_client_command_id` |
+| Inventory races | `test_inventory_concurrency.py::test_two_technicians_take_the_last_units_exactly_one_succeeds` |
+| SLA with holidays | `test_sla_domain.py::test_example_4_monday_is_a_holiday`, `test_sla_api.py::test_deadline_crosses_the_weekend_and_a_holiday_added_later` |
+| PM deduplication | `test_pm_generate.py::test_concurrent_runs_never_duplicate_an_occurrence`, `test_database_rejects_a_second_request_for_one_occurrence` |
+| File protection | `test_files_api.py::test_file_of_another_org_is_404`, `test_other_customer_and_unassigned_technician_get_404` |
+
+### Clean start, seed, smoke (compose stack)
+
+```text
+$ docker compose down -v
+ Volume fixflow_pgdata Removed
+ Volume fixflow_uploads Removed
+$ docker compose up --build -d --wait
+backend Up 11 seconds (healthy)   db Up 15 seconds (healthy)   web Up 6 seconds (healthy)
+$ docker compose exec -T backend uv run python -m app.cli seed          # 5.4 s
+Seed complete: organizations=2, users=16, memberships=17, skills=7, categories=8, technicians=6,
+time_off=1, holidays=3, properties=10, assets=15, inventory_items=20, maintenance_plans=3,
+requests_created=55, pm_requests_created=1, escalated=15
+$ docker compose exec -T backend uv run python -m app.cli seed          # again
+Seed complete: ... requests_created=0, pm_requests_created=0, escalated=0
+$ docker compose exec -T backend uv run python -m app.cli reset-demo
+reset-demo deletes ALL data of the database. Re-run with --yes to confirm.   (exit 2)
+
+$ ./scripts/smoke.sh
+FixFlow smoke test
+  ok  readiness -> 200
+  ok  no session -> 401 UNAUTHENTICATED
+  ok  login customer.a@demo.fixflow.local -> 200   (+ dispatcher.a, tech.a, admin.b)
+1. Customer files a request
+  ok  customer creates request 'Smoke 1d2852: storage room sockets' -> 201
+  ok  customer may not triage -> 403 TRANSITION_FORBIDDEN_FOR_ROLE
+2. Dispatcher triages and assigns
+  ok  dispatcher triages -> 200
+  ok  dispatcher assigns Timur Technician 2026-12-04T10:00:00+06:00 -> 201
+3. Overlapping assignment of the same technician is refused
+  ok  same technician, overlapping time -> 409 ASSIGNMENT_CONFLICT
+  ok  dispatcher cancels the rival -> 200
+4. Technician does the work
+  ok  technician accepts -> 200
+  ok  technician starts -> 200
+  ok  IN_PROGRESS -> CLOSED is illegal -> 409 ILLEGAL_TRANSITION
+  ok  technician adds a note -> 201
+  ok  offline replay of the same note -> 201, same note id
+  ok  same command id, different content -> 409 IDEMPOTENCY_KEY_REUSED
+  ok  technician uploads a work photo -> 201
+  ok  technician completes -> 200
+5. Customer closes
+  ok  customer closes -> 200
+6. Another organization cannot see it
+  ok  Issyk-Kul admin reads an Ala-Too request -> 404 REQUEST_NOT_FOUND
+  ok  Issyk-Kul admin sends the Ala-Too org id -> 404 ORG_NOT_FOUND
+SMOKE TEST PASSED                                                    (exit 0)
+
+$ API_BASE_URL=http://localhost:8999 ./scripts/smoke.sh               # nothing listens there
+FAILED: GET /health/ready: API not reachable at http://localhost:8999 (...)   (exit 1)
+```
+
+### Race demo (SEED-06), 2 uvicorn workers
+
+```text
+$ ./scripts/race-demo.sh --parallel 10        # 5 runs in a row, every run:
+  results: {'409 ASSIGNMENT_CONFLICT': 9, '201': 1}
+  results: {'201': 5, '409 INSUFFICIENT_STOCK': 5}
+  results: {'201': 10}, distinct note ids: 1
+RACE DEMO PASSED: the database decided every race
+backend log lines "unhandled error": 0;  DB log lines "deadlock detected": 0
+```
+
+### Demo requests checked through the API
+
+`tech.a` sees "Conference room AC blows warm air" scheduled today, accepts and starts it;
+`tech.a4` cannot start "Kitchen water heater does not heat" (`409 ESTIMATE_NOT_APPROVED`) until
+`customer.a` approves the 4 250.00 KGS estimate, then can; "Sockets in the meeting room have no
+power" lists Azamat, Gulnara and Timur as eligible (Erlan lacks the skill).
+
+### Reset and the data set after it
+
+```text
+$ docker compose exec -T backend uv run python -m app.cli reset-demo --yes
+Demo reset complete: ... requests_created=55, pm_requests_created=1, escalated=15
+requests 56: ACCEPTED=4, BLOCKED=3, CANCELED=4, CLOSED=12, COMPLETED=5, IN_PROGRESS=4,
+             REOPENED=3, SCHEDULED=6, SUBMITTED=8, TRIAGED=7
+priorities:  NORMAL=31, HIGH=12, LOW=13          per org: alatoo 39, issyk 17
+SLA now:     ON_TRACK=15, AT_RISK=5, OVERDUE=15; frozen: ON_TRACK=12, AT_RISK=3, OVERDUE=6
+estimates:   APPROVED=8, SUPERSEDED=2, REJECTED=1, AWAITING_APPROVAL=1, DRAFT=1
+assignments=40, material_usages=18, notes=5, files=25 (PNG on the uploads volume),
+feedback=10, asset_history=63, audit=351, escalations=15
+```
