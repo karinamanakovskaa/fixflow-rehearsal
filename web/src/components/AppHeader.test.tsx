@@ -5,7 +5,7 @@ import { activeNavHref, navFor } from "./AppHeader";
 describe("navigation by role (WEB-01)", () => {
   it("dispatcher and admin get the workspace", () => {
     for (const role of ["DISPATCHER", "ADMIN"] as const) {
-      expect(navFor(role).map((i) => i.href)).toEqual(["/", "/requests", "/schedule", "/overdue", "/properties"]);
+      expect(navFor(role).map((i) => i.href)).toEqual(["/", "/requests", "/schedule", "/overdue", "/properties", "/reports"]);
     }
   });
 

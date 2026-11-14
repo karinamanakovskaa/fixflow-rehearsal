@@ -276,6 +276,7 @@ $ curl -s -X POST localhost:8000/api/v1/requests/$RID/transitions -H "Authorizat
 | Method | Path | Who | Notes |
 |---|---|---|---|
 | GET | `/requests/{id}/candidates` | DISPATCHER/ADMIN | `start_at`, `end_at` (both or neither), `eligible_only`, `limit`/`offset`. Every technician with `skill_names`, `missing_skills`, `eligible`, `rejections[]`, `load` (visits/minutes on the local day and week). Eligible first, then least loaded |
+| GET | `/requests/{id}/slot-suggestions` | DISPATCHER/ADMIN | Smart Slot Finder: up to 3 best visits in the next 7 days (30-minute grid, category default duration), one per technician while possible, each re-checked with the assignment rules. `items[]`: `technician_id`, `technician_name`, `start_at`, `end_at`, `in_preferred_window`, `sla_margin_minutes`, `load_minutes_day`, `available_minutes_day`, `reasons[]`; plus `duration_minutes`, `timezone`, `searched_from/to`, `ranking`. Request not assignable now → 409 (same as assign). Book with `POST /requests/{id}/assignment` |
 | POST | `/requests/{id}/assignment` | DISPATCHER/ADMIN | `{technician_id, start_at, end_at}` → `201` request details; TRIAGED → SCHEDULED + assignment in one transaction; optional `Idempotency-Key` |
 | POST | `/requests/{id}/assignment/reschedule` | DISPATCHER/ADMIN | `{technician_id, start_at, end_at, reason}` (reason 3–1000, required); SCHEDULED/ACCEPTED only; old assignment → UNASSIGNED, history `→ TRIAGED → SCHEDULED`, new assignment; optional `Idempotency-Key` |
 | GET | `/schedule` | staff; TECHNICIAN (own only) | `date` (local), `view=day\|week` (Monday–Sunday), `technician_id?`, `include_ended?`. Per technician: availability windows, time off, visits with `conflicts` |
@@ -509,7 +510,7 @@ integer tyiyn (KGS). Methodology: `docs/PRODUCT_DECISIONS.md` → "Reports (phas
 | GET | `/reports/dashboard` | `by_status` (all statuses, current), `open_count`, `overdue_count`, `completed_in_period`, `upcoming_visits` (next 10 active visits), `utilization` totals |
 | GET | `/reports/daily` | `unit: "requests"`, `days: [{date, created, completed}]` (zero-filled, local days), `by_priority`, `by_category` (requests created in the period) |
 | GET | `/reports/utilization` | per active technician `{scheduled_minutes, available_minutes, utilization_pct, overloaded}`, paginated (`limit` ≤ 100, `offset`), `totals` over all technicians, `methodology` text |
-| GET | `/reports/costs` | `approved_estimates_count`, `approved_estimates_total_tyiyn`, `materials_used_count`, `materials_used_total_tyiyn`, `currency: "KGS"` (approvals, not revenue) |
+| GET | `/reports/costs` | `approved_estimates_count`, `approved_estimates_total_tyiyn` (+ `_display`), `materials_used_count`, `materials_used_total_tyiyn` (+ `_display`), `currency: "KGS"` (approvals, not revenue) |
 
 ## Audit feed (phase 6b)
 

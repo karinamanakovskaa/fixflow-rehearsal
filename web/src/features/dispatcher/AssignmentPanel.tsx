@@ -24,6 +24,8 @@ import { REASON_MAX, reasonSchema } from "@/lib/schemas";
 import type { AllowedAction, Candidate, Page, RequestDetail } from "@/lib/types";
 import { newCommandId } from "@/lib/utils";
 
+import { SlotSuggestions } from "./SlotSuggestions";
+
 const DURATIONS = [30, 45, 60, 90, 120, 180, 240, 300, 360, 480];
 
 interface Props {
@@ -203,6 +205,8 @@ export function AssignmentPanel({
           ) : null}
         </div>
       ) : null}
+
+      {mode === "assign" ? <SlotSuggestions orgId={orgId} request={request} timeZone={timeZone} onChanged={onChanged} /> : null}
 
       <form onSubmit={check} noValidate className="mb-4 flex flex-wrap items-end gap-3" aria-label="Visit time">
         <Field id="slot-start" label={mode === "assign" ? "Start" : "New start"} error={slotError} hint={`Time zone ${timeZone}`}>

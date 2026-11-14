@@ -288,7 +288,7 @@ export function StaffRequestList() {
   );
 }
 
-function FilterSelect({
+export function FilterSelect({
   id,
   label,
   value,

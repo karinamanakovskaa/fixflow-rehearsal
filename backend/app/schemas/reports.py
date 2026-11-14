@@ -114,7 +114,9 @@ class CostsReport(BaseModel):
     approved_estimates_total_tyiyn: int = Field(
         description="Sum of estimates approved (decided) in the period; not revenue"
     )
+    approved_estimates_total_display: str = Field(description="The same amount as KGS text")
     materials_used_count: int
     materials_used_total_tyiyn: int = Field(
         description="Cost of materials written off in the period (unit price at use time)"
     )
+    materials_used_total_display: str = Field(description="The same amount as KGS text")

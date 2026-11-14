@@ -14,8 +14,8 @@ const RECONNECT_MS = 10_000;
  * Live updates (WEB-08, API-06): one EventSource per selected org. Events are only hints;
  * the client refetches the canonical state through TanStack Query:
  * - `ready` / `resync` (also after every reconnect) -> refetch everything of this org;
- * - `request.changed` -> request lists and details, schedules, overdue queue, candidates,
- *   asset pages;
+ * - `request.changed` -> request lists and details, schedules, overdue queue, candidates
+ *   and slot suggestions, asset pages, reports;
  * - `note.created`, `file.added` -> request lists and details;
  * - `notification.created` -> the bell;
  * - `session_ended` -> stop and ask to sign in again.
@@ -52,6 +52,7 @@ export function useLiveEvents(orgId: string | null, enabled: boolean): LiveState
         queryKeys.overdueAll(orgId),
         queryKeys.candidatesAll(orgId),
         queryKeys.assetsAll(orgId),
+        queryKeys.reports(orgId),
       ]) {
         void queryClient.invalidateQueries({ queryKey: key });
       }

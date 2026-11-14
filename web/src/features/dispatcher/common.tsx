@@ -33,6 +33,7 @@ export function invalidateRequestViews(client: QueryClient, orgId: string) {
     queryKeys.overdueAll(orgId),
     queryKeys.candidatesAll(orgId),
     queryKeys.assetsAll(orgId),
+    queryKeys.reports(orgId),
   ]) {
     void client.invalidateQueries({ queryKey: key });
   }

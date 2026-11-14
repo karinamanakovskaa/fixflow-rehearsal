@@ -44,6 +44,14 @@ def list_candidates(
     )
 
 
+@router.get("/requests/{request_id}/slot-suggestions", response_model=s.SlotSuggestionsOut)
+def slot_suggestions(request_id: uuid.UUID, ctx: StaffCtx, db: DbSession) -> s.SlotSuggestionsOut:
+    """Smart Slot Finder: the 3 best visit times in the next 7 days for a request that can
+    be assigned now (otherwise 409 like the assignment). Every suggestion passes the same
+    checks as `POST /requests/{id}/assignment`; book one with that endpoint."""
+    return svc.suggest_slots(db, ctx, request_id)
+
+
 @router.post("/requests/{request_id}/assignment", response_model=RequestDetail, status_code=201)
 def assign(
     request_id: uuid.UUID,

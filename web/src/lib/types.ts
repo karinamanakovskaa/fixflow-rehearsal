@@ -393,3 +393,114 @@ export interface EstimateIn {
   labor_rate_tyiyn_per_hour: number;
   lines: EstimateLineIn[];
 }
+
+// --- Smart Slot Finder (WEB-09) ---------------------------------------------------------
+
+export type SlotReason =
+  | "IN_PREFERRED_WINDOW"
+  | "OUTSIDE_PREFERRED_WINDOW"
+  | "NO_PREFERRED_WINDOW"
+  | "BEFORE_SLA_DUE"
+  | "AFTER_SLA_DUE"
+  | "NO_SLA_DUE"
+  | "LEAST_LOADED"
+  | "EARLIEST";
+
+export interface SlotSuggestion {
+  technician_id: string;
+  technician_name: string;
+  start_at: string;
+  end_at: string;
+  in_preferred_window: boolean | null;
+  sla_margin_minutes: number | null;
+  load_minutes_day: number;
+  available_minutes_day: number;
+  reasons: SlotReason[];
+}
+
+export interface SlotSuggestionsOut {
+  items: SlotSuggestion[];
+  duration_minutes: number;
+  timezone: string;
+  searched_from: string;
+  searched_to: string;
+  ranking: string[];
+}
+
+// --- Reports (REPORT-01..06) --------------------------------------------------------------
+
+export interface ReportPeriod {
+  date_from: string;
+  date_to: string;
+  days: number;
+  timezone: string;
+  start_at: string;
+  end_at: string;
+}
+
+export interface UtilizationTotals {
+  technicians: number;
+  scheduled_minutes: number;
+  available_minutes: number;
+  utilization_pct: number | null;
+  overloaded: boolean;
+}
+
+export interface UpcomingVisit {
+  assignment_id: string;
+  request_id: string;
+  request_title: string;
+  technician_id: string;
+  technician_name: string;
+  start_at: string;
+  end_at: string;
+  status: string;
+}
+
+export interface DashboardReport {
+  period: ReportPeriod;
+  by_status: { status: RequestStatus; count: number }[];
+  open_count: number;
+  overdue_count: number;
+  completed_in_period: number;
+  upcoming_visits: UpcomingVisit[];
+  utilization: UtilizationTotals;
+}
+
+export interface DailyReport {
+  period: ReportPeriod;
+  unit: string;
+  days: { date: string; created: number; completed: number }[];
+  by_priority: { priority: Priority; count: number }[];
+  by_category: { category_id: string; category_name: string; count: number }[];
+}
+
+export interface TechnicianUtilization {
+  technician_id: string;
+  name: string;
+  scheduled_minutes: number;
+  available_minutes: number;
+  utilization_pct: number | null;
+  overloaded: boolean;
+}
+
+export interface UtilizationReport {
+  period: ReportPeriod;
+  methodology: string;
+  totals: UtilizationTotals;
+  items: TechnicianUtilization[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface CostsReport {
+  period: ReportPeriod;
+  currency: string;
+  approved_estimates_count: number;
+  approved_estimates_total_tyiyn: number;
+  approved_estimates_total_display: string;
+  materials_used_count: number;
+  materials_used_total_tyiyn: number;
+  materials_used_total_display: string;
+}

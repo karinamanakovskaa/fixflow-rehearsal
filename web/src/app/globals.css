@@ -22,6 +22,10 @@
   --border: oklch(0.9 0.005 260);
   --input: oklch(0.82 0.005 260);
   --ring: oklch(0.55 0.17 255);
+  /* Chart series (validated categorical slots 1-2) and recessive grid. */
+  --chart-1: #2a78d6;
+  --chart-2: #eb6834;
+  --chart-grid: oklch(0.92 0.005 260);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -45,6 +49,9 @@
     --border: oklch(0.32 0.01 260);
     --input: oklch(0.4 0.01 260);
     --ring: oklch(0.7 0.13 255);
+    --chart-1: #3987e5;
+    --chart-2: #d95926;
+    --chart-grid: oklch(0.3 0.01 260);
   }
 }
 

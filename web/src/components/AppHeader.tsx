@@ -36,6 +36,7 @@ export function navFor(role: Role): NavItem[] {
     { href: "/schedule", label: "Schedule" },
     { href: "/overdue", label: "Overdue" },
     { href: "/properties", label: "Properties" },
+    { href: "/reports", label: "Reports" },
   ];
 }
 

@@ -32,6 +32,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy.orm import Session
 
+from app.domain.money import format_kgs
 from app.models import (
     Assignment,
     Estimate,
@@ -432,6 +433,7 @@ def test_costs_in_tyiyn(env: Env, data: Data) -> None:
         150_000,
     )
     assert (body["materials_used_count"], body["materials_used_total_tyiyn"]) == (2, 15_000)
+    assert body["materials_used_total_display"] == format_kgs(15_000)
     assert "revenue" not in " ".join(body.keys())
 
     tech = env.get(

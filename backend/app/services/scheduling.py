@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 
 from app.core.context import OrgContext
 from app.core.errors import ApiError
+from app.domain import slot_finder
 from app.domain.availability import (
     fits_availability,
     local_day_bounds_utc,
@@ -42,6 +43,7 @@ from app.models import (
     Assignment,
     CategoryRequiredSkill,
     OrganizationMembership,
+    ServiceCategory,
     ServiceRequest,
     Skill,
     TechnicianAvailability,
@@ -565,6 +567,112 @@ def candidates(
         total=len(items),
         limit=page.limit,
         offset=page.offset,
+    )
+
+
+# --- Smart Slot Finder (WEB-09) ---------------------------------------------------------------
+
+SLOT_SEARCH_DAYS = 7
+SLOT_RANKING = [
+    "whole visit inside the customer's preferred window",
+    "ends before the SLA deadline",
+    "less loaded technician that day",
+    "earlier start",
+]
+
+
+def suggest_slots(db: Session, ctx: OrgContext, request_id: uuid.UUID) -> s.SlotSuggestionsOut:
+    """The 3 best visit times for a request that can be assigned now.
+
+    The search itself is the pure `domain/slot_finder.py`; every suggestion it picks is
+    re-checked with `evaluate()`, the rule set of the assignment endpoint, so a suggestion
+    is always something `POST /requests/{id}/assignment` accepts at this moment.
+    """
+    req = get_visible_request(db, ctx, request_id)
+    _check_can_schedule(db, ctx, req)
+    category = db.get(ServiceCategory, req.category_id)
+    duration = category.default_duration_minutes if category is not None else 60
+    required = _required_skills(db, req.category_id)
+    now = utcnow()
+    tz = ctx.org.timezone
+    first_day = now.astimezone(local_tz(ctx)).date()
+    range_start, range_end = local_day_bounds_utc(first_day, SLOT_SEARCH_DAYS, tz)
+
+    techs = [
+        t
+        for t in _load_techs(db, ctx)
+        if t.can_work and all(skill_id in t.skill_ids for skill_id in required)
+    ]
+    ids = [t.id for t in techs]
+    visits: dict[uuid.UUID, list[tuple[datetime, datetime]]] = {t: [] for t in ids}
+    time_off: dict[uuid.UUID, list[tuple[datetime, datetime]]] = {t: [] for t in ids}
+    weekly: dict[uuid.UUID, list[tuple[int, int, int]]] = {t: [] for t in ids}
+    if ids:
+        for tech_id, start, end in db.execute(
+            select(Assignment.technician_id, Assignment.start_at, Assignment.end_at).where(
+                Assignment.organization_id == ctx.org_id,
+                Assignment.technician_id.in_(ids),
+                Assignment.is_active.is_(True),
+                Assignment.start_at < range_end,
+                Assignment.end_at > range_start,
+            )
+        ):
+            visits[tech_id].append((start, end))
+        for tech_id, start, end in db.execute(
+            select(
+                TechnicianTimeOff.technician_id,
+                TechnicianTimeOff.start_at,
+                TechnicianTimeOff.end_at,
+            ).where(
+                TechnicianTimeOff.technician_id.in_(ids),
+                TechnicianTimeOff.start_at < range_end,
+                TechnicianTimeOff.end_at > range_start,
+            )
+        ):
+            time_off[tech_id].append((start, end))
+        for r in db.scalars(
+            select(TechnicianAvailability).where(TechnicianAvailability.technician_id.in_(ids))
+        ):
+            weekly[r.technician_id].append(
+                (r.weekday, minutes_of(r.start_time), minutes_of(r.end_time))
+            )
+
+    by_id = {t.id: t for t in techs}
+
+    def accept(slot: slot_finder.Suggestion) -> bool:
+        tech = by_id[slot.technician_id]
+        return not evaluate(db, ctx, tech, required, slot.start_at, slot.end_at, now=now)
+
+    picked = slot_finder.suggest(
+        [
+            slot_finder.TechInput(
+                id=t.id,
+                name=t.full_name,
+                weekly=weekly[t.id],
+                time_off=time_off[t.id],
+                visits=visits[t.id],
+            )
+            for t in techs
+        ],
+        slot_finder.SlotQuery(
+            now=now,
+            timezone=tz,
+            duration_minutes=duration,
+            preferred_start=req.preferred_start_at,
+            preferred_end=req.preferred_end_at,
+            # A paused SLA has no running deadline: nothing to rank by.
+            sla_due_at=req.sla_due_at if req.sla_paused_at is None else None,
+            days=SLOT_SEARCH_DAYS,
+        ),
+        accept=accept,
+    )
+    return s.SlotSuggestionsOut(
+        items=[s.SlotSuggestion.model_validate(p, from_attributes=True) for p in picked],
+        duration_minutes=duration,
+        timezone=tz,
+        searched_from=max(now, range_start),
+        searched_to=range_end,
+        ranking=SLOT_RANKING,
     )
 
 

@@ -778,3 +778,51 @@ Rebuild first: `docker compose up --build -d web`. Sign in as `dispatcher.a@demo
    page with open work, last service, next plan, status change, history.
 9. Overdue: the queue with escalation times. Narrow window (375 px): no page-wide horizontal
    scroll (the schedule scrolls inside its card).
+
+## Phase 10a — Smart Slot Finder, reports page, live reconnect (2026-11-14)
+
+### Automated checks (real output, shortened)
+
+```
+$ cd backend && uv run ruff check . && uv run ruff format --check . && uv run ty check . && uv run pytest -q
+All checks passed!
+149 files already formatted
+All checks passed!
+904 passed, 1 warning in 254.76s (0:04:14)
+
+$ cd web && bun run lint && bun run typecheck && bun run test:ci && bun run build
+$ eslint . --max-warnings=0
+✓ Types generated successfully
+ Test Files  17 passed (17)
+      Tests  78 passed (78)
+Route (app): … /reports … (14 routes)
+```
+
+New tests: `backend/tests/test_slot_finder.py` (13, pure), `backend/tests/test_slot_suggestions_api.py`
+(7, real PostgreSQL), costs `*_display` in `test_reports_api.py`; web `SlotSuggestions.test.tsx`
+(cards, Assign body, 409 → recomputed), `ReportsPage.test.tsx` (numbers, charts with units, URL
+filters to every report, server paging, empty and error states), `useLiveEvents.test.tsx` (ready →
+refetch, refetch again after a reconnect, own reconnect after the browser gives up, session end).
+
+### API against the running stack
+
+`docker compose up --build -d`, demo data, signed in as `dispatcher.a`:
+`GET /requests/{id}/slot-suggestions` on a TRIAGED request answered 200 with 3 suggestions of 3
+different technicians (90-minute category, Monday 09:00 local for the two technicians without
+visits, Azamat at 13:30 with 270 minutes that day ranked third, all `BEFORE_SLA_DUE`);
+`GET /reports/costs` returned `"14 185,00 KGS"` / `"12 345,00 KGS"` display text.
+
+### Manual browser check (to do by the project owner)
+
+Sign in as `dispatcher.a@demo.fixflow.local` (`demo-pass-2026`).
+
+1. Open a Triaged request → "Suggest the best time" → 3 cards: technician, time, customer window,
+   margin to the SLA deadline, load that day. "Assign" on one → toast, the request is Scheduled.
+2. 409: open another Triaged request in two tabs, show suggestions in both, assign the same card in
+   tab 1, then in tab 2 → red "This time is no longer free…" and new cards.
+3. Reports (top menu): tiles, both charts (hover shows values with "requests"), "Show as a table",
+   amounts in KGS. Change dates / category / technician → the address bar changes, numbers change;
+   F5 keeps them; "Reset filters".
+4. Live reconnect: keep Reports open, `docker compose restart backend`, wait ~10 s, assign a visit in
+   another tab → the numbers update without reloading the page.
+5. Narrow window (375 px): charts shrink, no page-wide horizontal scroll.

@@ -124,3 +124,47 @@ class ScheduleOut(BaseModel):
     start_at: datetime
     end_at: datetime
     technicians: list[TechnicianSchedule]
+
+
+SlotReason = Literal[
+    "IN_PREFERRED_WINDOW",
+    "OUTSIDE_PREFERRED_WINDOW",
+    "NO_PREFERRED_WINDOW",
+    "BEFORE_SLA_DUE",
+    "AFTER_SLA_DUE",
+    "NO_SLA_DUE",
+    "LEAST_LOADED",
+    "EARLIEST",
+]
+
+
+class SlotSuggestion(BaseModel):
+    """One suggested visit (Smart Slot Finder). Book it with the normal
+    `POST /requests/{id}/assignment` using `technician_id`, `start_at`, `end_at`."""
+
+    technician_id: uuid.UUID
+    technician_name: str
+    start_at: datetime
+    end_at: datetime
+    in_preferred_window: bool | None = Field(
+        description="The whole visit is inside the customer's preferred window; "
+        "null when the customer gave none"
+    )
+    sla_margin_minutes: int | None = Field(
+        description="Clock minutes from the visit end to the SLA deadline (negative = after "
+        "it); null when the request has no running SLA deadline"
+    )
+    load_minutes_day: int = Field(description="Minutes of active visits that local day")
+    available_minutes_day: int = Field(description="Availability minutes that local day")
+    reasons: list[SlotReason] = Field(description="Machine-readable explanation of the rank")
+
+
+class SlotSuggestionsOut(BaseModel):
+    """Up to 3 suggestions, best first, at most one per technician while possible."""
+
+    items: list[SlotSuggestion]
+    duration_minutes: int = Field(description="Default duration of the request category")
+    timezone: str
+    searched_from: datetime
+    searched_to: datetime
+    ranking: list[str] = Field(description="Ranking rules, most important first")

@@ -16,6 +16,11 @@ export const queryKeys = {
   candidatesAll: (orgId: string) => ["org", orgId, "candidates"] as const,
   candidates: (orgId: string, requestId: string, slot: Record<string, unknown>) =>
     ["org", orgId, "candidates", requestId, slot] as const,
+  /** Smart Slot Finder: under `candidatesAll`, so live events and a 409 refresh it too. */
+  slotSuggestions: (orgId: string, requestId: string) => ["org", orgId, "candidates", requestId, "suggestions"] as const,
+  /** Every report of the org (dashboard, daily, utilization, costs). */
+  reports: (orgId: string) => ["org", orgId, "reports"] as const,
+  report: (orgId: string, kind: string, params: Record<string, unknown>) => ["org", orgId, "reports", kind, params] as const,
   schedules: (orgId: string) => ["org", orgId, "schedule"] as const,
   schedule: (orgId: string, params: Record<string, unknown>) => ["org", orgId, "schedule", params] as const,
   overdue: (orgId: string, params: Record<string, unknown>) => ["org", orgId, "overdue", params] as const,

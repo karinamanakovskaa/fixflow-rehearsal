@@ -604,3 +604,68 @@ fields. A new version copies the current sent version (including stock item link
 Dispatchers create and edit properties and equipment. Linking a property to a customer needs the
 member list, which is an admin screen (phase 10); until then the property page says whether a
 customer is linked.
+
+## Smart Slot Finder and reports (phase 10a)
+
+### Smart Slot Finder — the original feature (WEB-09)
+
+**Problem.** To schedule a request the dispatcher had to guess a time, ask the candidate list
+whether anyone can take it, and try again. With several technicians, working hours, vacations,
+existing visits, the customer's preferred window and an SLA deadline, finding a good slot by
+trial and error is slow, and the "first free" slot is often not the best one.
+
+**Behaviour.** On a request that can be assigned now (the server offers `assign`), the visit panel
+has a button "Suggest the best time". `GET /requests/{id}/slot-suggestions` (dispatcher/admin):
+
+- searches the next 7 local days of the organization (from now) on a 30-minute grid (:00/:30 in
+  the org time zone); the visit length is the category's `default_duration_minutes`;
+- considers only active technicians who have every skill the category requires;
+- finds free time with the author's `free_slots()` / `overlaps()` (`domain/slots.py`): weekly
+  availability minus active visits and time off, half-open `[start, end)` (a visit ending at 11:00
+  leaves 11:00 free);
+- ranks: the whole visit inside the customer's preferred window > ends before the SLA deadline >
+  less loaded technician that day (minutes of active visits on that local day) > earlier start;
+- returns at most 3 suggestions, **one per technician** while possible (so the dispatcher sees a
+  real choice instead of 09:00 / 09:30 / 10:00 of the same person); with fewer technicians the
+  list is topped up with their next slots;
+- re-checks every picked slot with `evaluate()`, the rule set of `POST /requests/{id}/assignment`,
+  so a suggestion is always a slot the assignment endpoint accepts at that moment;
+- explains each slot with machine-readable `reasons` (`IN_PREFERRED_WINDOW` /
+  `OUTSIDE_PREFERRED_WINDOW` / `NO_PREFERRED_WINDOW`, `BEFORE_SLA_DUE` / `AFTER_SLA_DUE` /
+  `NO_SLA_DUE`, `LEAST_LOADED`, `EARLIEST`) and numbers (`sla_margin_minutes`, `load_minutes_day`,
+  `available_minutes_day`); the web turns them into plain sentences on 3 cards.
+
+"Assign" on a card calls the normal assignment endpoint (with an `Idempotency-Key`): there is no
+second booking path. If the slot was taken meanwhile, the server answers 409; the card area shows
+"This time is no longer free…" with the server's reasons and the suggestions are computed again.
+
+Limits, on purpose: suggestions are only for assigning, not for rescheduling (a reschedule needs a
+reason and frees the current visit — the manual form handles it); the SLA margin is clock minutes
+between the visit end and the deadline, not working hours; a paused SLA counts as "no running
+deadline"; the search does not look past 7 days (the card area says so when nothing fits).
+
+**How to verify.** Automated: `backend/tests/test_slot_finder.py` (pure: a slot in a vacation is
+not offered and the touching one right after it is; a slot in the customer window ranks above an
+earlier one; a slot overlapping a visit is excluded, touching ones are kept; SLA, load, one per
+technician, past starts) and `backend/tests/test_slot_suggestions_api.py` (real database: only
+qualified technicians, a technician on vacation is not suggested, the window wins and a booked
+visit is avoided, the first suggestion is accepted by `POST /assignment` with 201, 403/404/409).
+Web: `SlotSuggestions.test.tsx` (3 cards with the explanation, Assign sends the normal assign body,
+409 → message + recomputed list). By hand: see `docs/VERIFICATION.md`, phase 10a.
+
+### Reports page
+`/reports` (dispatcher/admin) shows the four report endpoints with one set of filters in the URL
+(`date_from`, `date_to`, `category_id`, `property_id`, `technician_id`; `offset` pages the
+utilization table on the server, 20 rows per page). Without dates the server's default period is
+used (the last 14 local days) and shown. Status counts, open and overdue are the current state;
+completions, charts, utilization and amounts are for the period — the page says so. Charts
+(Recharts): new vs completed per day (line chart, unit "requests", legend, table view) and new
+requests by priority (bar chart) with the category breakdown as a table. Utilization is not capped
+at 100 % and overloaded technicians are marked in text. Amounts are the server's `*_display` text
+(`format_kgs`), labelled as approvals and material cost, not revenue.
+
+### Live updates and reconnect
+The SSE stream sends `ready` on every (re)connection; the web then refetches every query of the
+org, so anything missed while disconnected is read again from the server. When the browser gives
+up reconnecting, the web opens a new stream after 10 s. `request.changed` also refreshes the
+slot suggestions and the reports.

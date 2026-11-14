@@ -19,6 +19,7 @@ from app.core.context import OrgContext
 from app.core.errors import ApiError
 from app.domain import utilization as u
 from app.domain.availability import local_day_bounds_utc, minutes_of
+from app.domain.money import format_kgs
 from app.models import (
     Assignment,
     Estimate,
@@ -424,6 +425,8 @@ def costs(db: Session, ctx: OrgContext, f: Filters) -> s.CostsReport:
         period=p.out(),
         approved_estimates_count=est_count,
         approved_estimates_total_tyiyn=int(est_sum),
+        approved_estimates_total_display=format_kgs(int(est_sum)),
         materials_used_count=mat_count,
         materials_used_total_tyiyn=int(mat_sum),
+        materials_used_total_display=format_kgs(int(mat_sum)),
     )
