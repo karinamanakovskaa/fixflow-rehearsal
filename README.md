@@ -64,7 +64,28 @@ is not 8000, use that port instead.
 
 Plain HTTP is allowed only in the debug build (`android/app/src/debug/AndroidManifest.xml`).
 The APK contains no secrets: the only configuration is the API address.
-State management: Riverpod (one approach for the whole app).
+
+What the app does (phase 11, online): sign in (`client: "mobile"`, Bearer token kept in Android
+secure storage), choose the organization (only if you are a technician in several), list of my
+jobs (Open / Done / All), job details (address, access notes, property, equipment, category,
+priority, visit time in the org time zone, SLA, estimate, photos, materials, notes, history), the
+actions the server offers in `allowed_actions` (accept, decline, start, blocked, resume, complete),
+notes, work photos (camera or gallery), material write-off, notifications, profile with "my week"
+(working hours, time off, visits), switch organization, sign out. Completing checks the final note
+(≥ 20 characters) and a work photo of this visit on screen before sending; the server checks again.
+Offline mode (local cache and queued notes/photos) is phase 12.
+
+**State management: Riverpod** — the one approach for the whole app:
+
+- every piece of state is a provider (`flutter_riverpod`); screens are `ConsumerWidget`s that
+  `watch` providers and show their loading / data / error state;
+- `authControllerProvider` (`lib/src/auth/auth_controller.dart`) holds who is signed in and which
+  organization is open; all org-scoped providers depend on it, so switching the organization or
+  signing out rebuilds them and nothing of the old org stays on screen;
+- data comes from repository providers (`lib/src/jobs/jobs_repository.dart`); screens only know the
+  `JobsRepository` interface, so tests and the phase 12 offline cache can replace it;
+- after any change the affected providers are invalidated and the canonical state is fetched again
+  from the server (no optimistic "success").
 
 ## Demo data
 

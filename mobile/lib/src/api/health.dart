@@ -1,7 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'api_client.dart';
+import '../core/api_client.dart';
 
 /// Result of `GET /api/v1/health/ready`.
 sealed class ApiReadiness {

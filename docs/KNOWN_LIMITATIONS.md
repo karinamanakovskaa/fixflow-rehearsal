@@ -50,3 +50,12 @@ with every phase and is finalized in phase 13.
 | **Absolute dates in `seed_data.py`.** The holiday (20 Nov 2026), the vacation (17-19 Nov 2026) and the first dates of maintenance plans do not move with the seed date. | Accepted: the file belongs to the project owner; request dates are relative. After those dates the vacation and holiday simply lie in the past. | `docs/DEMO.md`, section Dates |
 | **The race demo leaves data behind.** Every run adds "Race demo ..." requests (all closed or canceled) and a deactivated `RACE-...` stock item; the smoke test adds "Smoke ..." requests. | Accepted for dev scripts; `reset-demo --yes` restores the seed. | `GET /api/v1/requests?q=Race` |
 | **Scripts assume the demo accounts.** `smoke.sh` and `race-demo.sh` log in with the seeded emails and the DEMO-ONLY password. | By design (QA-08 checks a seeded system). | `./scripts/smoke.sh` |
+
+## Android app (phase 11)
+
+| Limitation | Status / mitigation | How to verify |
+|---|---|---|
+| **No offline mode yet.** Without a network the app shows "Cannot connect to the API" and keeps nothing locally; MOB-04..07 (local cache, queued notes/photos, sync conflicts) are phase 12. | Commands already carry stable client command ids, and screens use the `JobsRepository` interface, so the offline layer is added below the screens. | Airplane mode → list shows the error state with "Try again"; nothing is reported as saved. |
+| **No live push on the phone.** No SSE connection; data is refreshed on screen open, after actions and by pull-to-refresh. | Accepted for phase 11 (see PRODUCT_DECISIONS). | Change a job on the web, pull down on the phone. |
+| **Photos are uploaded one at a time and only as work photos (`EVIDENCE`).** Notes are text only on the phone; the web shows the photos in the request. | Enough for the completion rule (LIFE-05). | Job → "Add work photo". |
+| **Availability is read-only on the phone.** | An admin edits it on the web. | Profile → "My week". |

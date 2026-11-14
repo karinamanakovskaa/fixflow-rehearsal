@@ -722,3 +722,47 @@ The customer picker on the property page lists the active members with role CUST
 (`GET /admin/members?role=CUSTOMER&is_active=true`, first 100). "No customer" unlinks
 (`customer_membership_id: null`). If the current customer was disabled meanwhile, the picker shows
 "Disabled or former customer" instead of hiding the link. The server checks the role again.
+
+## Android: technician app online (phase 11)
+
+### Only technician memberships open in the app
+The app is the technician's tool (MOB-01). After sign-in it opens the organization directly when the
+user is a technician in exactly one; with several, a picker is shown; memberships with other roles
+are listed as "not available in this app"; an account without any technician membership sees an
+explanation and can only sign out. The last chosen organization is remembered on the device. The
+server still checks the role on every call (`X-Org-Id` + membership).
+
+### The completion photo check uses the server's own verdict
+"A photo of this visit" depends on when the current assignment was created, which the request
+detail did not expose. Instead of copying the rule into Dart, `GET /requests/{id}` now returns
+`current_assignment.has_completion_photo`, computed by the same function the server runs on
+`COMPLETED` (`services/files.has_completion_photo`). The completion screen requires it and a final
+note of at least 20 characters (after trimming) before sending; a 422 from the server is still shown
+if the state changed meanwhile.
+
+### Start is explained, not just hidden
+The server leaves "start" out of `allowed_actions` while the current estimate waits for approval or
+was rejected. The job screen then shows "Start is locked: estimate vN is waiting for the customer's
+approval" (or "rejected …"). If a start is refused anyway (`409 ESTIMATE_NOT_APPROVED`, a race), the
+same explanation is shown and the job is fetched again.
+
+### Availability is read-only on the phone
+Weekly availability and time off are edited by an admin (`/admin/technicians/…`, web). The profile
+shows "My week" from `GET /schedule?view=week`: working hours per day, time off and visits.
+
+### Failures are never shown as success
+Every action waits for the server's answer; success messages appear only after a 2xx. A failed
+action opens a dialog with the server's reason and the request ID. After `STATUS_CHANGED`,
+`ILLEGAL_TRANSITION`, `NOT_ASSIGNED_TECHNICIAN`, `ESTIMATE_NOT_APPROVED` and
+`REQUEST_NOT_IN_PROGRESS` the job is fetched again. Any 401 on a call that carried the token (expired,
+revoked, disabled account) deletes the token, closes all screens and shows the login screen with the
+reason. If the server cannot be reached at app start, the token is kept and "Try again" is offered.
+
+### One client command id per user action
+A note, a work photo and a write-off each get a UUID when the user sends them. Retrying after a
+network error or a 5xx re-sends the same id, so the server stores the action once (API-03). Editing
+the note text or switching its visibility creates a new id. Phase 12 queues the same command objects.
+
+### Live updates on the phone
+The app does not hold an SSE connection in phase 11. Lists and details are fetched when a screen
+opens, after every action and on pull-to-refresh; the notifications tab reloads when it is opened.

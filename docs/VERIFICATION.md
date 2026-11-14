@@ -893,3 +893,69 @@ Sign in as `admin.a@demo.fixflow.local` (`demo-pass-2026`), click "Admin".
    property is available for new requests.
 8. Sign in as `dispatcher.a`: no "Admin" in the menu; open `/admin/staff` by hand → "No access".
 9. Keyboard only: Tab through Staff and Inventory, open and cancel a confirmation with Enter/Escape.
+
+## Phase 11 — Android technician app, online (2026-11-14)
+
+### Automated checks (real output, shortened)
+
+```
+$ cd backend && uv run ruff check . && uv run ruff format --check . && uv run ty check . && uv run pytest -q
+All checks passed!
+All checks passed!
+907 passed, 1 warning in 275.84s (0:04:35)
+
+$ cd mobile && dart format --output=none --set-exit-if-changed lib test && flutter analyze && flutter test
+Formatted 36 files (0 changed) in 0.17 seconds.
+No issues found! (ran in 8.1s)
+00:13 +45: All tests passed!
+
+$ flutter build apk --debug
+√ Built build\app\outputs\flutter-apk\app-debug.apk
+```
+
+New backend test: `tests/test_completion_photo.py::test_detail_reports_whether_the_completion_photo_exists`
+(`current_assignment.has_completion_photo`: false before, false for a customer photo and an
+unclaimed note upload, true after a work photo). Mobile tests (`mobile/test/`): `auth_test.dart`
+(mobile login stores the token, Bearer + X-Org-Id sent; wrong password; restore via `/me`; expired
+token → login with the reason; no network at start keeps the token; 401 SESSION_REVOKED on a screen
+signs out; org picker and switch; no technician membership; sign out online and offline),
+`jobs_test.dart` (empty / 500 with retry / 403 / 404 states, Done filter, paging, MOB-02 fields in
+Asia/Bishkek time, buttons only from `allowed_actions`, accept with `expected_status`, block reason
+required, 409 ESTIMATE_NOT_APPROVED message, start-locked card, decline, completion checks before
+sending (short note, trimmed 19 chars, no photo), photo upload then complete, 422 shown and never
+"completed", note retry reuses the client command id, INSUFFICIENT_STOCK numbers, write-off success,
+quantity validation, notifications mark read and open, "My week"), `api_error_test.dart`,
+`api_status_test.dart` (phase 1b tests moved from the home screen to the login screen, same
+assertions).
+
+Mutation check: with the on-screen check in `complete_job_screen.dart` disabled, `jobs_test.dart`
+"short note and missing photo are caught before sending" fails; restored, it passes.
+
+### Manual emulator check (to do by the project owner)
+
+`docker compose up --build -d`, `docker compose exec backend uv run python -m app.cli reset-demo --yes`,
+then `cd mobile && flutter run` (or install the APK). Sign in as `tech.a@demo.fixflow.local` /
+`demo-pass-2026`.
+
+1. The app opens "My jobs" directly (one organization). Open: "Server room AC drips water on the
+   floor" (In progress), "Conference room AC blows warm air" and "Classroom 7 light switch is
+   sparking" (Scheduled). "Done" shows the closed jobs.
+2. "Conference room AC…": address, access notes, equipment, visit time (local), SLA, history.
+   Accept → "Job accepted", buttons change to Start work / Decline.
+3. On the web, as `dispatcher.a`, create and send an estimate for that request. Pull down on the
+   phone: the card "Start is locked: estimate v1 is waiting for the customer's approval", no Start.
+   Approve it as the customer (web) → pull down → Start work appears.
+4. "Server room AC drips…": Add note (internal) → it is in Notes. Use material → HV-FILTER × 1 →
+   "Written off … Left in stock: N"; try a quantity larger than the stock → the refusal with numbers,
+   nothing written off.
+5. Complete with a short note → red text under the note and the photo line, nothing sent. "Add photo"
+   → gallery → "Work photo of this visit: added". A 20+ character note → Complete → "Job completed".
+6. Blocked with an empty reason → "Required"; with a reason → status Blocked; Resume needs a note.
+7. Notifications tab: badge, tap → marked read and the job opens. Profile: name, organization,
+   "My week".
+8. Session revoked: on the web as `admin.a`, Admin → Staff → disable `tech.a` (their only
+   organization, so every session is revoked), then pull down on the phone → login screen "Your
+   session was ended. Sign in again."; signing in now fails ("This account is disabled…"). Enable
+   `tech.a` again on the web and sign in.
+9. Settings: wrong API address → "API not ready" on the login screen; reset to default → ready.
+10. Sign out → login screen; the job list is not visible after reopening the app.

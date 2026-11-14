@@ -1,87 +1,60 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../api/health.dart';
-import '../settings/api_settings.dart';
-import '../settings/settings_screen.dart';
+import '../jobs/jobs_list_screen.dart';
+import '../notifications/notifications.dart';
+import '../notifications/notifications_screen.dart';
+import '../profile/profile_screen.dart';
 
-class HomeScreen extends ConsumerWidget {
-  const HomeScreen({super.key});
+/// Signed in, organization chosen: Jobs · Notifications · Profile.
+class HomeShell extends ConsumerStatefulWidget {
+  const HomeShell({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final baseUrl = ref.watch(apiBaseUrlProvider);
-    final readiness = ref.watch(apiReadinessProvider);
-    final checking = readiness.isLoading;
+  ConsumerState<HomeShell> createState() => _HomeShellState();
+}
 
-    final (
-      IconData icon,
-      Color color,
-      String title,
-      String detail,
-    ) = switch (readiness) {
-      _ when checking => (Icons.sync, Colors.grey, 'Checking API…', baseUrl),
-      AsyncData(value: ApiReady()) => (
-        Icons.check_circle,
-        Colors.green,
-        'API ready',
-        baseUrl,
-      ),
-      AsyncData(value: ApiNotReady(:final reason)) => (
-        Icons.error,
-        Colors.red,
-        'API not ready',
-        reason,
-      ),
-      AsyncError(:final error) => (
-        Icons.error,
-        Colors.red,
-        'API not ready',
-        '$error',
-      ),
-      _ => (Icons.sync, Colors.grey, 'Checking API…', baseUrl),
-    };
+class _HomeShellState extends ConsumerState<HomeShell> {
+  int _tab = 0;
 
+  @override
+  Widget build(BuildContext context) {
+    final unread = ref.watch(notificationsProvider).value?.unreadCount ?? 0;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('FixFlow Technician'),
-        actions: [
-          IconButton(
-            key: const Key('open-settings'),
-            tooltip: 'API settings',
-            icon: const Icon(Icons.settings),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-            ),
-          ),
+      body: IndexedStack(
+        index: _tab,
+        children: const [
+          JobsListScreen(),
+          NotificationsScreen(),
+          ProfileScreen(),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            child: ListTile(
-              key: const Key('api-status'),
-              leading: checking
-                  ? const SizedBox.square(
-                      dimension: 24,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(icon, color: color),
-              title: Text(title),
-              subtitle: Text(detail),
-            ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (i) {
+          // Fresh server state whenever a tab is opened.
+          if (i == 1) ref.invalidate(notificationsProvider);
+          setState(() => _tab = i);
+        },
+        destinations: [
+          const NavigationDestination(
+            key: Key('tab-jobs'),
+            icon: Icon(Icons.assignment_outlined),
+            label: 'Jobs',
           ),
-          const SizedBox(height: 8),
-          Text('API: $baseUrl', style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            key: const Key('check-again'),
-            onPressed: checking
-                ? null
-                : () => ref.invalidate(apiReadinessProvider),
-            icon: const Icon(Icons.refresh),
-            label: const Text('Check again'),
+          NavigationDestination(
+            key: const Key('tab-notifications'),
+            icon: Badge(
+              isLabelVisible: unread > 0,
+              label: Text('$unread', key: const Key('unread-badge')),
+              child: const Icon(Icons.notifications_outlined),
+            ),
+            label: 'Notifications',
+          ),
+          const NavigationDestination(
+            key: Key('tab-profile'),
+            icon: Icon(Icons.person_outline),
+            label: 'Profile',
           ),
         ],
       ),
