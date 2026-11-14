@@ -39,6 +39,7 @@ from app.models import (
     ServiceRequest,
     SlaEscalation,
     TechnicianProfile,
+    User,
     WorkNote,
 )
 from app.models.enums import (
@@ -344,3 +345,42 @@ def test_every_demo_member_has_notifications(db: Session, client: TestClient) ->
     assert recipients == {tech_a}
     # Second run: nothing new.
     assert run_seed(db, now=now)["notifications_created"] == 0
+
+
+# --- phase 14: customer visit confirmation ----------------------------------------------------
+
+
+def test_demo_visit_answers_are_seeded_and_visible(client: TestClient, db: Session) -> None:
+    run_seed(db)  # the real clock, as in the demo
+    org = seed_uuid("org", "alatoo")
+    disp = headers(login_token(client, "dispatcher.a@demo.fixflow.local", "demo-pass-2026"), org)
+    cust = headers(login_token(client, "customer.a@demo.fixflow.local", "demo-pass-2026"), org)
+
+    asks = client.get(
+        "/api/v1/requests", headers=disp, params={"visit_response": "CANNOT_ATTEND"}
+    ).json()["items"]
+    assert str(seed_uuid("request", "video-visit-reschedule")) in {i["id"] for i in asks}
+    confirmed = client.get(
+        "/api/v1/requests", headers=disp, params={"visit_response": "CONFIRMED"}
+    ).json()["items"]
+    assert str(seed_uuid("request", "video-visit-confirmed")) in {i["id"] for i in confirmed}
+
+    # customer.a owns both; the answer, its timeline entry and the new window are consistent.
+    detail = client.get(
+        f"/api/v1/requests/{seed_uuid('request', 'video-visit-reschedule')}", headers=cust
+    ).json()
+    answer = detail["current_assignment"]["customer_response"]
+    assert answer["response"] == "CANNOT_ATTEND"
+    assert answer["window_start_at"] == detail["preferred_start_at"]
+    assert "VISIT_RESCHEDULE_ASKED" in {t["kind"] for t in detail["timeline"]}
+    # The visit is still in the future, so the customer may change the answer.
+    assert "respond_visit" in {a["action"] for a in detail["allowed_actions"]}
+
+    # Dispatchers got the "asks to reschedule" notification.
+    dispatcher_id = db.scalar(
+        select(User.id).where(User.email == "dispatcher.a@demo.fixflow.local")
+    )
+    kinds = set(
+        db.scalars(select(Notification.type).where(Notification.recipient_user_id == dispatcher_id))
+    )
+    assert "visit.cannot_attend" in kinds

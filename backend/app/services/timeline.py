@@ -36,6 +36,7 @@ from app.schemas.requests import TimelineEntry
 from app.services import files
 
 TRIAGE_ACTIONS = ("request.triage_updated", "request.duplicate_marked")
+VISIT_ANSWER_ACTIONS = ("visit.confirmed", "visit.cannot_attend")
 
 
 def _names(db: Session, user_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
@@ -92,6 +93,51 @@ def _triage_changes(
             )
         )
     return changes
+
+
+def _visit_answer_entries(
+    db: Session, ctx: OrgContext, assignment_ids: list[uuid.UUID]
+) -> list[tuple[datetime, str, uuid.UUID | None, str, dict[str, Any]]]:
+    """Phase 14: every answer of the customer to a visit, shown to all roles (the comment
+    was written by the customer for the company, so it is not internal)."""
+    if not assignment_ids:
+        return []
+    out: list[tuple[datetime, str, uuid.UUID | None, str, dict[str, Any]]] = []
+    for e in db.scalars(
+        select(AuditEvent)
+        .where(
+            AuditEvent.organization_id == ctx.org_id,
+            AuditEvent.object_type == "assignment",
+            AuditEvent.object_id.in_([str(a) for a in assignment_ids]),
+            AuditEvent.action.in_(VISIT_ANSWER_ACTIONS),
+        )
+        .order_by(AuditEvent.created_at)
+    ).all():
+        after = e.after or {}
+        details = {
+            "assignment_id": after.get("assignment_id"),
+            "visit_start_at": after.get("visit_start_at"),
+            "visit_end_at": after.get("visit_end_at"),
+            "response": after.get("response"),
+            "window_start_at": after.get("window_start_at"),
+            "window_end_at": after.get("window_end_at"),
+            "comment": after.get("comment"),
+        }
+        if e.action == "visit.confirmed":
+            out.append(
+                (e.created_at, "VISIT_CONFIRMED", e.actor_user_id, "Visit confirmed", details)
+            )
+        else:
+            out.append(
+                (
+                    e.created_at,
+                    "VISIT_RESCHEDULE_ASKED",
+                    e.actor_user_id,
+                    "Asked to reschedule the visit",
+                    details,
+                )
+            )
+    return out
 
 
 def build_timeline(db: Session, ctx: OrgContext, req: ServiceRequest) -> list[TimelineEntry]:
@@ -207,6 +253,7 @@ def build_timeline(db: Session, ctx: OrgContext, req: ServiceRequest) -> list[Ti
             )
         )
 
+    raw.extend(_visit_answer_entries(db, ctx, [a.id for a, _ in assignments]))
     raw.extend(_estimate_entries(db, ctx, req, is_customer=is_customer))
     raw.extend(_material_entries(db, ctx, req))
     raw.extend(_file_entries(db, ctx, req))

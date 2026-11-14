@@ -45,11 +45,25 @@ def list_candidates(
 
 
 @router.get("/requests/{request_id}/slot-suggestions", response_model=s.SlotSuggestionsOut)
-def slot_suggestions(request_id: uuid.UUID, ctx: StaffCtx, db: DbSession) -> s.SlotSuggestionsOut:
+def slot_suggestions(
+    request_id: uuid.UUID,
+    ctx: StaffCtx,
+    db: DbSession,
+    reschedule: Annotated[
+        bool,
+        Query(
+            description="Suggest a new time for the planned visit instead (SCHEDULED/ACCEPTED "
+            "request; otherwise 409 NOTHING_TO_RESCHEDULE). Book it with "
+            "`/assignment/reschedule`."
+        ),
+    ] = False,
+) -> s.SlotSuggestionsOut:
     """Smart Slot Finder: the 3 best visit times in the next 7 days for a request that can
     be assigned now (otherwise 409 like the assignment). Every suggestion passes the same
-    checks as `POST /requests/{id}/assignment`; book one with that endpoint."""
-    return svc.suggest_slots(db, ctx, request_id)
+    checks as `POST /requests/{id}/assignment`; book one with that endpoint.
+    Slots inside the customer's preferred window rank first (it is updated when the
+    customer answers "can't make it" to a planned visit)."""
+    return svc.suggest_slots(db, ctx, request_id, reschedule=reschedule)
 
 
 @router.post("/requests/{request_id}/assignment", response_model=RequestDetail, status_code=201)

@@ -63,6 +63,18 @@ class Note:
 
 
 @dataclass(frozen=True)
+class Answer:
+    """Phase 14: the customer's answer to the last planned visit. CANNOT_ATTEND asks for a
+    new window `day` working days from today, local `start`-`end`."""
+
+    response: str  # CONFIRMED | CANNOT_ATTEND
+    day: int | None = None
+    start: str | None = None
+    end: str | None = None
+    comment: str | None = None
+
+
+@dataclass(frozen=True)
 class Scenario:
     key: str
     org: str
@@ -81,6 +93,7 @@ class Scenario:
     request_photo: bool = False
     feedback: tuple[int, str] | None = None
     preferred_like: str | None = None  # preferred window = first visit of that scenario
+    answer: Answer | None = None  # the customer's answer to the planned visit (phase 14)
 
 
 TRIAGED = ("TRIAGED",)
@@ -147,6 +160,42 @@ SCENARIOS: tuple[Scenario, ...] = (
         visits=(Visit(2, tech="tech_a4"),),
         asset="asset_a_heater_cafe",
         estimate=Est(("AWAITING",), (("PL-ELEM", 1),), labor_minutes=120, after="ACCEPTED"),
+    ),
+    # Phase 14: customer visit confirmation (docs/DEMO.md, "Customer visit confirmation").
+    Scenario(
+        "video-visit-confirmed",
+        A,
+        "prop_a_office",
+        DOOR,
+        "Office entrance door does not close",
+        "The glass entrance door of the office stays half open; the door closer seems "
+        "broken and the door slams in the wind.",
+        "NORMAL",
+        Used(2),
+        SCHEDULED,
+        visits=(Visit(1, start="10:00"),),
+        answer=Answer("CONFIRMED"),
+    ),
+    Scenario(
+        "video-visit-reschedule",
+        A,
+        "prop_a_cafe",
+        PLUMB,
+        "Cafe sink drains very slowly",
+        "The big sink in the cafe kitchen drains very slowly since Monday; the water stays "
+        "for ten minutes after washing.",
+        "NORMAL",
+        Used(3),
+        SCHEDULED,
+        visits=(Visit(1, start="09:00"),),
+        answer=Answer(
+            "CANNOT_ATTEND",
+            day=2,
+            start="14:00",
+            end="17:00",
+            comment="The cafe opens at 11:00 and the morning staff has no key. "
+            "Any afternoon works.",
+        ),
     ),
     Scenario(
         "a-conflict-visit",

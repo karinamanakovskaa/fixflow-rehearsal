@@ -23,7 +23,15 @@ from app.models import (
     TechnicianProfile,
     User,
 )
-from app.models.enums import AssetStatus, NoteVisibility, Priority, RequestStatus, Role, SlaStatus
+from app.models.enums import (
+    AssetStatus,
+    NoteVisibility,
+    Priority,
+    RequestStatus,
+    Role,
+    SlaStatus,
+    VisitResponse,
+)
 from app.schemas import requests as s
 from app.schemas.common import Page, PageParams
 from app.services import events, files, notes, sla
@@ -199,18 +207,35 @@ def _apply_sort(stmt: Select[ServiceRequest], sort: s.RequestSort) -> Select[Ser
     return stmt.order_by(primary, ServiceRequest.created_at.desc(), ServiceRequest.id)
 
 
-def _technician_names(db: Session, request_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
-    """Name of the technician on the active assignment of each request (one query)."""
+def visit_answer(assignment: Assignment | None) -> s.VisitAnswer | None:
+    """Phase 14: the customer's answer stored on a visit, or None."""
+    if assignment is None or assignment.customer_response is None:
+        return None
+    if assignment.customer_response_at is None:  # the CHECK guarantees it is set
+        return None
+    return s.VisitAnswer(
+        response=VisitResponse(assignment.customer_response),
+        responded_at=assignment.customer_response_at,
+        window_start_at=assignment.customer_window_start_at,
+        window_end_at=assignment.customer_window_end_at,
+        comment=assignment.customer_response_comment,
+    )
+
+
+def _active_visits(
+    db: Session, request_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, tuple[Assignment, str]]:
+    """The active assignment of each request with its technician's name (one query)."""
     if not request_ids:
         return {}
     rows = db.execute(
-        select(Assignment.request_id, User.full_name)
+        select(Assignment, User.full_name)
         .join(TechnicianProfile, TechnicianProfile.id == Assignment.technician_id)
         .join(OrganizationMembership, OrganizationMembership.id == TechnicianProfile.membership_id)
         .join(User, User.id == OrganizationMembership.user_id)
         .where(Assignment.request_id.in_(request_ids), Assignment.is_active.is_(True))
     ).all()
-    return {rid: name for rid, name in rows}
+    return {a.request_id: (a, name) for a, name in rows}
 
 
 def _asset_ref(asset: Asset | None) -> s.AssetRef | None:
@@ -238,6 +263,7 @@ def list_requests(
     asset_id: uuid.UUID | None,
     technician_id: uuid.UUID | None,
     sla_statuses: list[SlaStatus] | None = None,
+    visit_response: s.VisitResponseFilter | None = None,
     sort: s.RequestSort = "-created_at",
 ) -> Page[s.RequestListItem]:
     now = utcnow()
@@ -289,6 +315,17 @@ def list_requests(
             )
         )
 
+    if visit_response is not None:
+        active_visit = exists().where(
+            Assignment.request_id == ServiceRequest.id,
+            Assignment.organization_id == ServiceRequest.organization_id,
+            Assignment.is_active.is_(True),
+            Assignment.customer_response.is_(None)
+            if visit_response == "NONE"
+            else Assignment.customer_response == visit_response,
+        )
+        stmt = stmt.where(active_visit)
+
     if sla_statuses:
         stmt = stmt.where(sla.status_expr(now).in_([st.value for st in sla_statuses]))
 
@@ -312,12 +349,13 @@ def list_requests(
         if asset_ids
         else {}
     )
-    tech_names = _technician_names(db, ids)
+    visits = _active_visits(db, ids)
 
     items = []
     for r in rows:
         cat = categories[r.category_id]
         prop = properties[r.property_id]
+        visit, tech_name = visits.get(r.id, (None, None))
         items.append(
             s.RequestListItem(
                 id=r.id,
@@ -327,7 +365,10 @@ def list_requests(
                 category=s.Ref(id=cat.id, name=cat.name),
                 property=s.PropertyRef(id=prop.id, name=prop.name, address=prop.address),
                 asset=_asset_ref(assets.get(r.asset_id)) if r.asset_id else None,
-                technician_name=tech_names.get(r.id),
+                technician_name=tech_name,
+                visit_start_at=visit.start_at if visit else None,
+                visit_end_at=visit.end_at if visit else None,
+                visit_response=visit_answer(visit),
                 duplicate_of_id=r.duplicate_of_id,
                 sla_status=sla.cached_status(r, now),
                 sla_due_at=r.sla_due_at,
@@ -358,6 +399,7 @@ def _assignment_ref(db: Session, assignment: Assignment | None) -> s.AssignmentR
         end_at=assignment.end_at,
         status=assignment.status,
         has_completion_photo=files.has_completion_photo(db, assignment),
+        customer_response=visit_answer(assignment),
     )
 
 

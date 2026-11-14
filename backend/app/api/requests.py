@@ -9,7 +9,7 @@ from app.api.deps import CustomerCtx, DbSession, OrgCtx, StaffCtx
 from app.models.enums import Priority, RequestStatus, SlaStatus
 from app.schemas import requests as s
 from app.schemas.common import Page, PageParams, page_params
-from app.services import feedback, lifecycle, notes
+from app.services import feedback, lifecycle, notes, visit_response
 from app.services import requests as svc
 
 router = APIRouter(tags=["requests"])
@@ -47,6 +47,13 @@ def list_requests(
     sla_status: Annotated[
         list[SlaStatus] | None, Query(description="SLA state now (SLA-04), repeatable")
     ] = None,
+    visit_response: Annotated[
+        s.VisitResponseFilter | None,
+        Query(
+            description="The customer's answer to the active visit: CONFIRMED, "
+            "CANNOT_ATTEND (asks to reschedule) or NONE (not answered yet)"
+        ),
+    ] = None,
     sort: s.RequestSort = "-created_at",
 ) -> Page[s.RequestListItem]:
     """Staff: all org requests; customer: own; technician: assigned (REQ-04, REQ-06).
@@ -64,6 +71,7 @@ def list_requests(
         asset_id=asset_id,
         technician_id=technician_id,
         sla_statuses=sla_status,
+        visit_response=visit_response,
         sort=sort,
     )
 
@@ -82,6 +90,20 @@ def transition_request(
     missing reason/note -> 422; not the assigned technician -> 403."""
     req = lifecycle.transition(db, ctx, request_id, body)
     return svc.request_detail(db, ctx, req)
+
+
+@router.post("/requests/{request_id}/visit-response", response_model=s.RequestDetail)
+def respond_to_visit(
+    request_id: uuid.UUID, body: s.VisitResponseIn, ctx: CustomerCtx, db: DbSession
+) -> s.RequestDetail:
+    """The customer confirms the planned visit or asks for another time (phase 14).
+
+    CANNOT_ATTEND needs a new window (it replaces the request's preferred window).
+    Staff and technicians -> 403; another customer's or org's request -> 404; the visit was
+    moved/removed (`assignment_id` is not the active one) -> 409 VISIT_CHANGED; the visit
+    has started -> 409 VISIT_ALREADY_STARTED. Same `client_command_id` + same body -> the
+    original result; other body -> 409 IDEMPOTENCY_KEY_REUSED."""
+    return visit_response.respond(db, ctx, request_id, body)
 
 
 @router.post("/requests/{request_id}/feedback", response_model=s.RequestDetail, status_code=201)

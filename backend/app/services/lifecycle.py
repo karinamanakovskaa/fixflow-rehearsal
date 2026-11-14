@@ -36,6 +36,7 @@ from app.services.request_access import (
     active_assignment,
     get_visible_request,
     technician_profile_id,
+    visit_answer_denial,
 )
 
 STAFF_ROLES = frozenset({Role.DISPATCHER, Role.ADMIN})
@@ -388,6 +389,10 @@ def allowed_actions(
         current = current_sent_estimate(db, req)
         if current is not None and current.status == EstimateStatus.AWAITING_APPROVAL:
             actions.append(AllowedAction(action="decide_estimate", reason_required=True))
+    # Phase 14: same check as `visit_response.respond` (own request, visit not started).
+    # Customers only see their own requests, so the role check is enough here.
+    if ctx.role is Role.CUSTOMER and visit_answer_denial(req, assignment, utcnow()) is None:
+        actions.append(AllowedAction(action="respond_visit"))
     if feedback.can_rate(db, ctx, req):
         actions.append(AllowedAction(action="rate"))
     return actions

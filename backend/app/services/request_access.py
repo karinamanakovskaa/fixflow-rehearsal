@@ -9,6 +9,7 @@ A request outside this scope is reported as 404, exactly like a missing id.
 """
 
 import uuid
+from datetime import datetime
 
 from sqlalchemy import Select, exists, select
 from sqlalchemy.orm import Session
@@ -99,3 +100,35 @@ def last_completed_assignment(db: Session, request: ServiceRequest) -> Assignmen
         .order_by(Assignment.end_at.desc(), Assignment.created_at.desc())
         .limit(1)
     )
+
+
+# Phase 14: a customer can answer a visit only before it starts: the request is waiting
+# for the visit and the assignment has not been started.
+ANSWERABLE_REQUEST_STATUSES = ("SCHEDULED", "ACCEPTED")
+ANSWERABLE_ASSIGNMENT_STATUSES = (AssignmentStatus.SCHEDULED.value, AssignmentStatus.ACCEPTED.value)
+
+
+def visit_answer_denial(
+    request: ServiceRequest, assignment: Assignment | None, now: datetime
+) -> ApiError | None:
+    """Why the customer cannot answer this visit now, or None. Shared by the
+    `visit-response` command and `allowed_actions`, so the button and the server agree."""
+    if (
+        assignment is None
+        or request.status not in ANSWERABLE_REQUEST_STATUSES
+        or assignment.status not in ANSWERABLE_ASSIGNMENT_STATUSES
+    ):
+        return ApiError(
+            409,
+            "VISIT_CHANGED",
+            "This visit was moved or removed. Reload the request to see the current one.",
+            {"status": request.status},
+        )
+    if assignment.start_at <= now:
+        return ApiError(
+            409,
+            "VISIT_ALREADY_STARTED",
+            "The visit time has already come; contact the dispatcher instead",
+            {"start_at": assignment.start_at.isoformat()},
+        )
+    return None

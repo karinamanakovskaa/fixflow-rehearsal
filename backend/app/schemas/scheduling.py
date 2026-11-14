@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from app.models.enums import RequestStatus
+from app.schemas.requests import VisitAnswer
 
 
 class AssignIn(BaseModel):
@@ -105,6 +106,8 @@ class ScheduleAssignment(BaseModel):
         description="OUTSIDE_AVAILABILITY, TIME_OFF, TECHNICIAN_INACTIVE, OVERLAP "
         "(active visits only)"
     )
+    # Phase 14: the customer's answer to this visit (null = no answer yet).
+    customer_response: VisitAnswer | None = None
 
 
 class TechnicianSchedule(BaseModel):

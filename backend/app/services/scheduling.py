@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -64,7 +64,7 @@ from app.services.request_access import (
     get_visible_request,
     technician_profile_id,
 )
-from app.services.requests import request_detail
+from app.services.requests import request_detail, visit_answer
 
 MIN_VISIT = timedelta(minutes=30)
 EXCLUDE_CONSTRAINT = "ex_assignments_no_overlap"
@@ -192,10 +192,12 @@ def evaluate(
     end_at: datetime | None,
     *,
     now: datetime,
+    ignore_assignment_id: uuid.UUID | None = None,
 ) -> list[s.Rejection]:
     """Every reason why `tech` cannot take the visit [start_at, end_at). Empty = eligible.
 
-    Without a time window only activity and skills are checked.
+    Without a time window only activity and skills are checked. `ignore_assignment_id` is
+    the visit being moved (reschedule suggestions): it does not block its own new time.
     """
     out: list[s.Rejection] = []
     if not tech.can_work:
@@ -261,6 +263,7 @@ def evaluate(
             Assignment.is_active.is_(True),
             Assignment.start_at < end_at,
             Assignment.end_at > start_at,
+            Assignment.id != ignore_assignment_id if ignore_assignment_id else true(),
         )
         .order_by(Assignment.start_at)
     ).all()
@@ -581,15 +584,47 @@ SLOT_RANKING = [
 ]
 
 
-def suggest_slots(db: Session, ctx: OrgContext, request_id: uuid.UUID) -> s.SlotSuggestionsOut:
-    """The 3 best visit times for a request that can be assigned now.
+def _visit_to_move(db: Session, ctx: OrgContext, req: ServiceRequest) -> Assignment | None:
+    """The planned visit a dispatcher may reschedule now (same rule as `reschedule` and the
+    `reschedule` allowed action), or None when the request is not in that state."""
+    if req.status not in (RequestStatus.SCHEDULED, RequestStatus.ACCEPTED):
+        return None
+    current = active_assignment(db, req)
+    if current is None:
+        return None
+    if check_transition(actor_of(db, ctx), req.status, RequestStatus.TRIAGED, current) is not None:
+        return None
+    return current
+
+
+def suggest_slots(
+    db: Session, ctx: OrgContext, request_id: uuid.UUID, *, reschedule: bool = False
+) -> s.SlotSuggestionsOut:
+    """The 3 best visit times for a request that can be assigned or rescheduled now.
 
     The search itself is the pure `domain/slot_finder.py`; every suggestion it picks is
     re-checked with `evaluate()`, the rule set of the assignment endpoint, so a suggestion
-    is always something `POST /requests/{id}/assignment` accepts at this moment.
+    is always something `POST /requests/{id}/assignment` (or `/assignment/reschedule` for a
+    planned visit) accepts at this moment.
+
+    Phase 14, `reschedule=True`: the planned visit of a SCHEDULED/ACCEPTED request is the
+    one being moved: its own time does not block the search and the same technician + time
+    is not offered. The customer's new window (CANNOT_ATTEND updates `preferred_*`) ranks
+    first.
     """
     req = get_visible_request(db, ctx, request_id)
-    _check_can_schedule(db, ctx, req)
+    moving: Assignment | None = None
+    if reschedule:
+        moving = _visit_to_move(db, ctx, req)
+        if moving is None:
+            raise ApiError(
+                409,
+                "NOTHING_TO_RESCHEDULE",
+                "Only a visit that has not started yet can be rescheduled",
+                {"status": req.status},
+            )
+    else:
+        _check_can_schedule(db, ctx, req)
     category = db.get(ServiceCategory, req.category_id)
     duration = category.default_duration_minutes if category is not None else 60
     required = _required_skills(db, req.category_id)
@@ -615,6 +650,7 @@ def suggest_slots(db: Session, ctx: OrgContext, request_id: uuid.UUID) -> s.Slot
                 Assignment.is_active.is_(True),
                 Assignment.start_at < range_end,
                 Assignment.end_at > range_start,
+                Assignment.id != moving.id if moving is not None else true(),
             )
         ):
             visits[tech_id].append((start, end))
@@ -641,7 +677,22 @@ def suggest_slots(db: Session, ctx: OrgContext, request_id: uuid.UUID) -> s.Slot
 
     def accept(slot: slot_finder.Suggestion) -> bool:
         tech = by_id[slot.technician_id]
-        return not evaluate(db, ctx, tech, required, slot.start_at, slot.end_at, now=now)
+        if (
+            moving is not None
+            and slot.technician_id == moving.technician_id
+            and slot.start_at == moving.start_at
+        ):
+            return False  # "move it to where it already is" is not a suggestion
+        return not evaluate(
+            db,
+            ctx,
+            tech,
+            required,
+            slot.start_at,
+            slot.end_at,
+            now=now,
+            ignore_assignment_id=moving.id if moving is not None else None,
+        )
 
     picked = slot_finder.suggest(
         [
@@ -798,6 +849,7 @@ def _tech_schedule(
                 end_at=a.end_at,
                 timezone=a.timezone,
                 conflicts=conflicts,
+                customer_response=visit_answer(a),
             )
         )
     return s.TechnicianSchedule(

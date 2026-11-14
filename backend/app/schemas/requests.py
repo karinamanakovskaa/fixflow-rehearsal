@@ -6,7 +6,14 @@ from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models.enums import AssetStatus, NoteVisibility, Priority, RequestStatus, SlaStatus
+from app.models.enums import (
+    AssetStatus,
+    NoteVisibility,
+    Priority,
+    RequestStatus,
+    SlaStatus,
+    VisitResponse,
+)
 from app.schemas.files import FileOut
 from app.schemas.sla import SlaOut
 
@@ -74,6 +81,17 @@ class AssetRef(BaseModel):
     status: AssetStatus
 
 
+class VisitAnswer(BaseModel):
+    """Phase 14: the customer's answer to one visit (an assignment)."""
+
+    response: VisitResponse
+    responded_at: datetime
+    # CANNOT_ATTEND only: the new window the customer asks for.
+    window_start_at: datetime | None = None
+    window_end_at: datetime | None = None
+    comment: str | None = None
+
+
 class AssignmentRef(BaseModel):
     id: uuid.UUID
     technician_id: uuid.UUID
@@ -84,6 +102,46 @@ class AssignmentRef(BaseModel):
     # LIFE-05: the assigned technician already added a photo during this visit, so the
     # completion photo rule is met (the same check the server runs on COMPLETED).
     has_completion_photo: bool
+    # Phase 14: null = the customer has not answered this visit yet.
+    customer_response: VisitAnswer | None = None
+
+
+class VisitResponseIn(BaseModel):
+    """Phase 14: the customer confirms the planned visit or asks for another time."""
+
+    model_config = _STRIP
+
+    assignment_id: uuid.UUID = Field(
+        description="The visit the customer saw. If it was moved or removed meanwhile -> 409 "
+        "VISIT_CHANGED"
+    )
+    response: VisitResponse
+    preferred_start_at: AwareDatetime | None = Field(
+        default=None, description="Required for CANNOT_ATTEND: start of the new window"
+    )
+    preferred_end_at: AwareDatetime | None = Field(
+        default=None, description="Required for CANNOT_ATTEND: end of the new window"
+    )
+    comment: str | None = Field(default=None, max_length=1000)
+    client_command_id: uuid.UUID = Field(
+        description="Client-generated id (required). A retry with the same id and payload "
+        "returns the original result; another payload -> 409 IDEMPOTENCY_KEY_REUSED"
+    )
+
+    _clean = field_validator("comment")(_blank_to_none)
+
+    @model_validator(mode="after")
+    def _window(self) -> "VisitResponseIn":
+        start, end = self.preferred_start_at, self.preferred_end_at
+        if self.response == VisitResponse.CONFIRMED:
+            if start is not None or end is not None:
+                raise ValueError("a confirmation has no new window")
+            return self
+        if start is None or end is None:
+            raise ValueError("CANNOT_ATTEND needs preferred_start_at and preferred_end_at")
+        if end <= start:
+            raise ValueError("preferred_end_at must be after preferred_start_at")
+        return self
 
 
 class RequestListItem(BaseModel):
@@ -95,6 +153,10 @@ class RequestListItem(BaseModel):
     property: PropertyRef
     asset: AssetRef | None
     technician_name: str | None
+    # Phase 14: the active visit (if any) and the customer's answer to it.
+    visit_start_at: datetime | None = None
+    visit_end_at: datetime | None = None
+    visit_response: VisitAnswer | None = None
     duplicate_of_id: uuid.UUID | None
     sla_status: SlaStatus
     sla_due_at: datetime | None
@@ -115,6 +177,7 @@ class AllowedAction(BaseModel):
         "add_note",
         "use_material",
         "decide_estimate",
+        "respond_visit",
         "rate",
     ]
     to_status: RequestStatus | None = None
@@ -273,3 +336,7 @@ RequestSort = Literal[
     "sla_due_at",
     "-sla_due_at",
 ]
+
+# Phase 14 list filter: the customer's answer to the active visit. NONE = there is an
+# active visit and the customer has not answered it yet.
+VisitResponseFilter = Literal["CONFIRMED", "CANNOT_ATTEND", "NONE"]

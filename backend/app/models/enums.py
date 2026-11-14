@@ -50,6 +50,13 @@ class AssignmentStatus(StrEnum):
     CANCELED = "CANCELED"
 
 
+class VisitResponse(StrEnum):
+    """The customer's answer to a planned visit (phase 14, stored on the assignment)."""
+
+    CONFIRMED = "CONFIRMED"
+    CANNOT_ATTEND = "CANNOT_ATTEND"
+
+
 # Assignments in these statuses occupy the technician's time (SCHED-03).
 ACTIVE_ASSIGNMENT_STATUSES = (
     AssignmentStatus.SCHEDULED,

@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models import Assignment, Notification, ServiceRequest
-from app.models.enums import RequestStatus, Role
+from app.models.enums import RequestStatus, Role, VisitResponse
 from app.seeding.base import SeedRefs, seed_uuid
 from app.services.request_access import TECH_VISIBLE_ASSIGNMENT_STATUSES
 
@@ -144,5 +144,62 @@ def seed_notifications(db: Session, refs: SeedRefs, now: datetime) -> int:
                 .returning(Notification.id)
             )
             created += new_id is not None
+    created += _visit_answer_notifications(db, refs, now)
     db.flush()
+    return created
+
+
+def _visit_answer_notifications(db: Session, refs: SeedRefs, now: datetime) -> int:
+    """Phase 14: the notifications `notifications.visit_responded` would have sent for the
+    seeded answers (CONFIRMED -> technician; CANNOT_ATTEND -> staff and technician)."""
+    tech_user = {tech_id: user_key for (user_key, _), tech_id in refs.tech_ids.items()}
+    created = 0
+    for org_key, org_id in sorted(refs.org_ids.items()):
+        staff = [
+            u
+            for (u, o), role in sorted(refs.roles.items())
+            if o == org_key and role in (Role.DISPATCHER.value, Role.ADMIN.value)
+        ]
+        rows = db.execute(
+            select(Assignment, ServiceRequest.title)
+            .join(ServiceRequest, ServiceRequest.id == Assignment.request_id)
+            .where(
+                Assignment.organization_id == org_id,
+                Assignment.is_active.is_(True),
+                Assignment.customer_response.is_not(None),
+            )
+            .order_by(Assignment.id)
+        ).all()
+        for a, title in rows:
+            tech = tech_user.get(a.technician_id)
+            sends: list[tuple[str | None, str]]
+            if a.customer_response == VisitResponse.CONFIRMED.value:
+                sends = [(tech, f"Customer confirmed the visit: {title}")]
+                kind = "visit.confirmed"
+            else:
+                sends = [(u, f"Customer asks to reschedule: {title}") for u in staff]
+                sends.append((tech, f"Customer can't make the visit, wait for a new time: {title}"))
+                kind = "visit.cannot_attend"
+            for user_key, text in sends:
+                if user_key is None:
+                    continue
+                key = f"{org_key}:{user_key}:visit:{a.id}"
+                at = a.customer_response_at or now
+                new_id = db.scalar(
+                    insert(Notification)
+                    .values(
+                        id=seed_uuid("notification", key),
+                        organization_id=org_id,
+                        recipient_user_id=refs.user_ids[user_key],
+                        request_id=a.request_id,
+                        type=kind,
+                        title=text[:200],
+                        payload={"seed": True, "assignment_id": str(a.id)},
+                        dedupe_key=f"seed:{key}",
+                        created_at=at,
+                    )
+                    .on_conflict_do_nothing()
+                    .returning(Notification.id)
+                )
+                created += new_id is not None
     return created

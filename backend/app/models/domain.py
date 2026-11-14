@@ -51,6 +51,7 @@ from app.models.enums import (
     RequestStatus,
     SlaEventKind,
     SlaStatus,
+    VisitResponse,
 )
 
 
@@ -293,6 +294,18 @@ class AssetServiceHistory(OrgScopedMixin, Base):
     )
 
 
+# No answer: everything empty. CONFIRMED: no window. CANNOT_ATTEND: a valid new window.
+CUSTOMER_RESPONSE_SHAPE = (
+    "(customer_response IS NULL AND customer_response_at IS NULL"
+    " AND customer_window_start_at IS NULL AND customer_window_end_at IS NULL)"
+    " OR (customer_response = 'CONFIRMED' AND customer_response_at IS NOT NULL"
+    " AND customer_window_start_at IS NULL AND customer_window_end_at IS NULL)"
+    " OR (customer_response = 'CANNOT_ATTEND' AND customer_response_at IS NOT NULL"
+    " AND customer_window_start_at IS NOT NULL"
+    " AND customer_window_end_at > customer_window_start_at)"
+)
+
+
 class Assignment(OrgScopedMixin, Base):
     """A technician visit [start_at, end_at) for a request (SCHED-02/03)."""
 
@@ -316,12 +329,21 @@ class Assignment(OrgScopedMixin, Base):
     )
     assigned_by_user_id: Mapped[uuid.UUID] = _user_fk()
     ended_reason: Mapped[str | None] = mapped_column(Text)
+    # Phase 14: the customer's answer to this visit. It lives on the assignment row, so a
+    # rescheduled visit (always a new row) starts without an answer.
+    customer_response: Mapped[str | None] = mapped_column(String(16))
+    customer_response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    customer_response_comment: Mapped[str | None] = mapped_column(Text)
+    customer_window_start_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    customer_window_end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         org_unique(),
         org_fk("request_id", "service_requests"),
         org_fk("technician_id", "technician_profiles"),
         enum_check("status", AssignmentStatus),
+        enum_check("customer_response", VisitResponse),
+        CheckConstraint(CUSTOMER_RESPONSE_SHAPE, name="customer_response_shape"),
         CheckConstraint("end_at >= start_at + interval '30 minutes'", name="min_duration"),
         # SCHED-03/04: active visits of one technician never overlap; '[)' lets 11-12 and
         # 12-13 coexist. Concurrent conflicting inserts: the loser gets an IntegrityError.
@@ -335,6 +357,12 @@ class Assignment(OrgScopedMixin, Base):
         Index("ix_assignments_org_start", "organization_id", "start_at"),
         Index("ix_assignments_technician_start", "technician_id", "start_at"),
         Index("ix_assignments_request_active", "request_id", postgresql_where=text("is_active")),
+        Index(
+            "ix_assignments_org_response_active",
+            "organization_id",
+            "customer_response",
+            postgresql_where=text("is_active"),
+        ),
     )
 
 

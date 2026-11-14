@@ -249,6 +249,65 @@ def assignment_event(
     events.request_changed(db, request, event)
 
 
+def visit_responded(
+    db: Session, ctx: OrgContext, request: ServiceRequest, assignment: Assignment
+) -> None:
+    """Phase 14: the customer answered a planned visit. Same transaction as the answer.
+
+    - CONFIRMED: the assigned technician (the visit will happen as planned);
+    - CANNOT_ATTEND: dispatchers and admins (they must move the visit) and the assigned
+      technician (do not drive to an empty site, wait for a new time).
+    """
+    tech = events.technician_user_id(db, assignment.technician_id)
+    payload = {
+        "request_title": request.title,
+        **_visit_payload(assignment),
+        "response": assignment.customer_response,
+        "window_start_at": (
+            assignment.customer_window_start_at.isoformat()
+            if assignment.customer_window_start_at
+            else None
+        ),
+        "window_end_at": (
+            assignment.customer_window_end_at.isoformat()
+            if assignment.customer_window_end_at
+            else None
+        ),
+        "comment": assignment.customer_response_comment,
+    }
+    title = request.title[:120]
+    if assignment.customer_response == "CONFIRMED":
+        notify(
+            db,
+            ctx,
+            [tech],
+            "visit.confirmed",
+            f"Customer confirmed the visit: {title}",
+            request=request,
+            payload=payload,
+        )
+    else:
+        notify(
+            db,
+            ctx,
+            staff_user_ids(db, ctx.org_id),
+            "visit.cannot_attend",
+            f"Customer asks to reschedule: {title}",
+            request=request,
+            payload=payload,
+        )
+        notify(
+            db,
+            ctx,
+            [tech],
+            "visit.cannot_attend",
+            f"Customer can't make the visit, wait for a new time: {title}",
+            request=request,
+            payload=payload,
+        )
+    events.request_changed(db, request, "visit.responded")
+
+
 def estimate_decided(
     db: Session, ctx: OrgContext, request: ServiceRequest, estimate: Estimate
 ) -> None:

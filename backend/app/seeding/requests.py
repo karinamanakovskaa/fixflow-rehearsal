@@ -57,11 +57,13 @@ from app.models.enums import (
     RequestStatus,
     Role,
     SlaEventKind,
+    VisitResponse,
 )
 from app.seeding.base import SeedRefs, parse_time, seed_uuid
 from app.seeding.scenarios import (
     SCENARIOS,
     Ago,
+    Answer,
     Est,
     Note,
     Scenario,
@@ -132,6 +134,10 @@ DEFAULT_RESOLUTION_NOTE = "The spare part arrived, continuing the work."
 
 
 # --- calendar helpers ----------------------------------------------------------------------
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
 
 
 def _hash(*parts: object) -> str:
@@ -868,6 +874,53 @@ class RequestBuilder:
             )
         )
 
+    def answer_visit(self, at: datetime, answer: Answer) -> None:
+        """Phase 14: the customer's answer, stored like `visit_response.respond` does."""
+        req, a = self.req, self.assignment
+        if req is None or a is None or a.status not in ("SCHEDULED", "ACCEPTED"):
+            raise SeedScenarioError(f"{self.sc.key}: an answer needs a planned visit")
+        response = VisitResponse(answer.response)
+        start = end = None
+        if response is VisitResponse.CANNOT_ATTEND:
+            if answer.day is None or answer.start is None or answer.end is None:
+                raise SeedScenarioError(f"{self.sc.key}: CANNOT_ATTEND needs a window")
+            day = self.clock.workday(answer.day)
+            start, end = self.clock.at(day, answer.start), self.clock.at(day, answer.end)
+        before = {
+            "assignment_id": str(a.id),
+            "response": None,
+            "preferred_start_at": _iso(req.preferred_start_at),
+            "preferred_end_at": _iso(req.preferred_end_at),
+        }
+        a.customer_response = response.value
+        a.customer_response_at = at
+        a.customer_response_comment = answer.comment
+        a.customer_window_start_at = start
+        a.customer_window_end_at = end
+        if start is not None:
+            req.preferred_start_at, req.preferred_end_at = start, end
+        self.audit(
+            at,
+            self.user("customer"),
+            "visit.confirmed" if response is VisitResponse.CONFIRMED else "visit.cannot_attend",
+            "assignment",
+            a.id,
+            before,
+            {
+                "assignment_id": str(a.id),
+                "request_id": str(req.id),
+                "response": response.value,
+                "window_start_at": _iso(start),
+                "window_end_at": _iso(end),
+                "comment": answer.comment,
+                "visit_start_at": a.start_at.isoformat(),
+                "visit_end_at": a.end_at.isoformat(),
+                "preferred_start_at": _iso(req.preferred_start_at),
+                "preferred_end_at": _iso(req.preferred_end_at),
+            },
+        )
+        self.db.flush()
+
     # --- the whole story -----------------------------------------------------------------------
 
     def build(self) -> None:
@@ -918,6 +971,11 @@ class RequestBuilder:
                 )
             if ev.status == RequestStatus.CLOSED and sc.feedback is not None:
                 extras.setdefault(i, []).append(self.add_feedback)
+        if sc.answer is not None:
+            # After the last move: the answer belongs to the visit that is planned now.
+            extras.setdefault(len(events) - 1, []).append(
+                lambda at, a=sc.answer: self.answer_visit(at, a)
+            )
 
         self.create(created)
         latest = self.clock.now - SAFETY_GAP
