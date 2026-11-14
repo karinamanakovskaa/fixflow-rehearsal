@@ -459,9 +459,30 @@ class JobBundle {
     required this.estimates,
     required this.notes,
     required this.materials,
+    this.cachedAt,
   });
 
+  /// From the combined JSON `{detail, estimates, notes, materials}` (the
+  /// four server answers; also the shape kept in the offline cache).
+  factory JobBundle.fromJson(Json json, {DateTime? cachedAt}) => JobBundle(
+    detail: JobDetail.fromJson(asJson(json['detail'])),
+    estimates: Paged.fromJson(
+      asJson(json['estimates']),
+      Estimate.fromJson,
+    ).items,
+    notes: Paged.fromJson(asJson(json['notes']), Note.fromJson).items,
+    materials: Paged.fromJson(
+      asJson(json['materials']),
+      MaterialUsage.fromJson,
+    ).items,
+    cachedAt: cachedAt,
+  );
+
   final JobDetail detail;
+
+  /// Null: fresh from the server. Otherwise the phone's offline copy, last
+  /// synced at this time.
+  final DateTime? cachedAt;
 
   /// Newest first (as the API returns them).
   final List<Estimate> estimates;

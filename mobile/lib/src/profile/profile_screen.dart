@@ -6,6 +6,7 @@ import '../core/api_client.dart';
 import '../core/json.dart';
 import '../core/time_format.dart';
 import '../core/ui_states.dart';
+import '../offline/outbox_controller.dart';
 import '../settings/settings_screen.dart';
 
 class WeekDay {
@@ -65,10 +66,23 @@ class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
 
   Future<void> _logout(BuildContext context, WidgetRef ref) async {
+    final userId = ref.read(apiSessionProvider)?.me.userId;
+    final unsent = userId == null
+        ? 0
+        : await ref.read(outboxStoreProvider).countForUser(userId);
+    if (!context.mounted) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Sign out?'),
+        content: unsent == 0
+            ? null
+            : Text(
+                '$unsent note(s)/photo(s) are not on the server yet. They stay '
+                'on this phone and are sent after you sign in again. The '
+                'saved copy of your jobs is deleted.',
+                key: const Key('logout-unsent'),
+              ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),

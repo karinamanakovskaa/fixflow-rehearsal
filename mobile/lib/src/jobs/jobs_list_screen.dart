@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/api_client.dart';
 import '../core/time_format.dart';
 import '../core/ui_states.dart';
+import '../offline/offline_widgets.dart';
 import 'job_detail_screen.dart';
 import 'job_models.dart';
 import 'jobs_providers.dart';
@@ -40,6 +41,7 @@ class _JobsListScreenState extends ConsumerState<JobsListScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('My jobs'),
+        actions: const [PendingSyncButton()],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(56),
           child: Padding(
@@ -73,14 +75,22 @@ class _JobsListScreenState extends ConsumerState<JobsListScreen> {
                   JobFilter.done => 'No finished jobs yet',
                   JobFilter.all => 'No jobs',
                 },
-                message: 'Pull down to refresh.',
+                message: page.cachedAt == null
+                    ? 'Pull down to refresh.'
+                    : 'Offline copy. Pull down to refresh when online.',
               );
             }
+            // Offline: the first row says how old the phone's copy is.
+            final header = page.cachedAt == null ? 0 : 1;
             return ListView.builder(
               key: const Key('jobs-list'),
               physics: const AlwaysScrollableScrollPhysics(),
-              itemCount: page.items.length + (page.hasMore ? 1 : 0),
-              itemBuilder: (context, i) {
+              itemCount: header + page.items.length + (page.hasMore ? 1 : 0),
+              itemBuilder: (context, index) {
+                if (header == 1 && index == 0) {
+                  return CachedAtLine(cachedAt: page.cachedAt!);
+                }
+                final i = index - header;
                 if (i == page.items.length) {
                   return Padding(
                     padding: const EdgeInsets.all(16),

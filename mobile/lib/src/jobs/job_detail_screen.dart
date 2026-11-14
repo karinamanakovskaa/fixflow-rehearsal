@@ -5,6 +5,9 @@ import '../core/api_client.dart';
 import '../core/api_error.dart';
 import '../core/time_format.dart';
 import '../core/ui_states.dart';
+import '../offline/offline_widgets.dart';
+import '../offline/outbox_controller.dart';
+import '../offline/pending_sync_screen.dart';
 import 'add_note_screen.dart';
 import 'complete_job_screen.dart';
 import 'job_models.dart';
@@ -132,7 +135,10 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
     final bundle = ref.watch(jobBundleProvider(widget.id));
     final zone = ref.watch(apiSessionProvider)?.org.timezone ?? 'Asia/Bishkek';
     return Scaffold(
-      appBar: AppBar(title: const Text('Job')),
+      appBar: AppBar(
+        title: const Text('Job'),
+        actions: const [PendingSyncButton()],
+      ),
       body: RefreshIndicator(
         onRefresh: () => ref.refresh(jobBundleProvider(widget.id).future),
         child: bundle.when(
@@ -153,10 +159,12 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
     final d = b.detail;
     final theme = Theme.of(context);
     final lock = b.startLockReason;
+    final queued = ref.watch(jobOutboxProvider(d.id));
     return ListView(
       key: const Key('job-detail'),
       padding: const EdgeInsets.all(16),
       children: [
+        if (b.cachedAt != null) CachedAtLine(cachedAt: b.cachedAt!),
         Text(d.title, style: theme.textTheme.titleLarge),
         const SizedBox(height: 8),
         Wrap(
@@ -182,6 +190,13 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           sending: _sending,
           onTransition: (a) => _transition(b, a),
         ),
+        if (queued.isNotEmpty)
+          _Section(
+            title: 'Waiting to sync (not on the server yet)',
+            children: [
+              for (final item in queued) OutboxTile(item: item, zone: zone),
+            ],
+          ),
         _Section(
           title: 'Visit',
           children: [
@@ -345,6 +360,10 @@ class _ActionsBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final d = bundle.detail;
     final busy = sending != null;
+    // MOB-08: these are decided by the server at that moment; offline they
+    // stay visible but disabled, with the reason below.
+    final offline = isOffline(ref, cachedAt: bundle.cachedAt);
+    final onlineOnly = d.transitions.isNotEmpty || d.can('use_material');
     final buttons = <Widget>[
       for (final a in d.transitions)
         _button(
@@ -352,7 +371,7 @@ class _ActionsBar extends ConsumerWidget {
           label: actionLabel(d.status, a.toStatus!),
           loading: sending == a.toStatus,
           primary: a.toStatus != 'TRIAGED',
-          onPressed: busy ? null : () => onTransition(a),
+          onPressed: busy || offline ? null : () => onTransition(a),
         ),
       if (d.can('add_note'))
         _button(
@@ -362,7 +381,8 @@ class _ActionsBar extends ConsumerWidget {
               ? null
               : () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => AddNoteScreen(jobId: d.id),
+                    builder: (_) =>
+                        AddNoteScreen(jobId: d.id, jobTitle: d.title),
                   ),
                 ),
         ),
@@ -370,13 +390,15 @@ class _ActionsBar extends ConsumerWidget {
         _button(
           key: const Key('action-add-photo'),
           label: 'Add work photo',
-          onPressed: busy ? null : () => addWorkPhoto(context, ref, d.id),
+          onPressed: busy
+              ? null
+              : () => addWorkPhoto(context, ref, d.id, d.title),
         ),
       if (d.can('use_material'))
         _button(
           key: const Key('action-use-material'),
           label: 'Use material',
-          onPressed: busy
+          onPressed: busy || offline
               ? null
               : () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
@@ -396,7 +418,14 @@ class _ActionsBar extends ConsumerWidget {
     }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Wrap(spacing: 8, runSpacing: 8, children: buttons),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(spacing: 8, runSpacing: 8, children: buttons),
+          if (offline && onlineOnly)
+            const OnlineOnlyNotice(text: onlineOnlyText),
+        ],
+      ),
     );
   }
 

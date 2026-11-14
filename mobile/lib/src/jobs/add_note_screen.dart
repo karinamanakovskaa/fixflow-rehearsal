@@ -1,17 +1,18 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:uuid/uuid.dart';
 
-import '../core/api_error.dart';
 import '../core/ui_states.dart';
-import 'job_models.dart';
+import '../offline/network_status.dart';
+import '../offline/outbox_controller.dart';
 import 'jobs_providers.dart';
-import 'jobs_repository.dart';
 
+/// A note goes into the outbox first (it survives an app restart), then to
+/// the server right away if it is reachable (MOB-05/06).
 class AddNoteScreen extends ConsumerStatefulWidget {
-  const AddNoteScreen({super.key, required this.jobId});
+  const AddNoteScreen({super.key, required this.jobId, required this.jobTitle});
 
   final String jobId;
+  final String jobTitle;
 
   @override
   ConsumerState<AddNoteScreen> createState() => _AddNoteScreenState();
@@ -23,9 +24,12 @@ class _AddNoteScreenState extends ConsumerState<AddNoteScreen> {
   bool _sending = false;
   String? _error;
 
-  /// Kept while the content stays the same: a retry after a lost answer
-  /// re-sends the same id and the server creates the note only once.
-  NoteCommand? _command;
+  /// The outbox entry of this note once it was queued, and the content it
+  /// was queued with. Same content again = retry with the same client
+  /// command id (the server creates the note once); changed content = edit
+  /// (a new id, same place in the queue).
+  String? _itemId;
+  (String, String)? _queuedContent;
 
   @override
   void dispose() {
@@ -33,7 +37,25 @@ class _AddNoteScreenState extends ConsumerState<AddNoteScreen> {
     super.dispose();
   }
 
-  void _contentChanged() => _command = null;
+  Future<SubmitOutcome> _submit(String text) async {
+    final outbox = ref.read(outboxProvider.notifier);
+    final id = _itemId;
+    if (id != null) {
+      try {
+        return _queuedContent == (text, _visibility)
+            ? await outbox.retry(id)
+            : await outbox.editNote(id, body: text, visibility: _visibility);
+      } on OutboxItemGone {
+        // Deleted on the Pending sync screen meanwhile: queue it anew.
+      }
+    }
+    return outbox.submitNote(
+      jobId: widget.jobId,
+      jobTitle: widget.jobTitle,
+      body: text,
+      visibility: _visibility,
+    );
+  }
 
   Future<void> _send() async {
     final text = _body.text.trim();
@@ -41,29 +63,42 @@ class _AddNoteScreenState extends ConsumerState<AddNoteScreen> {
       setState(() => _error = 'Write something first.');
       return;
     }
-    final command = _command ??= NoteCommand(
-      clientCommandId: const Uuid().v4(),
-      body: text,
-      visibility: _visibility,
-    );
     setState(() {
       _sending = true;
       _error = null;
     });
     try {
-      await ref.read(jobsRepositoryProvider).addNote(widget.jobId, command);
+      final outcome = await _submit(text);
+      _itemId = outcome.itemId;
+      _queuedContent = (text, _visibility);
       if (!mounted) return;
-      refreshJob(ref, widget.jobId);
-      showSuccess(context, 'Note added');
-      Navigator.of(context).pop();
+      switch (outcome) {
+        case Sent():
+          refreshJob(ref, widget.jobId);
+          showSuccess(context, 'Note added');
+          Navigator.of(context).pop();
+        case Queued():
+          showSuccess(
+            context,
+            'Saved on this phone. It is sent automatically when the '
+            'connection is back (see Pending sync).',
+          );
+          Navigator.of(context).pop();
+        case SendFailed(:final reason):
+          setState(
+            () => _error =
+                '$reason The note is kept in Pending sync. Tap "Send" to '
+                'retry.',
+          );
+        case SendConflict(:final reason):
+          setState(
+            () => _error =
+                'Not sent: $reason The note is kept in Pending sync until '
+                'you retry, edit or delete it.',
+          );
+      }
     } on Exception catch (e) {
-      if (!mounted) return;
-      final failure = ApiFailure.from(e);
-      setState(() {
-        _error = failure.isRetryable
-            ? '${failure.userMessage} Tap "Send" to retry.'
-            : failure.userMessage;
-      });
+      if (mounted) setState(() => _error = 'Not saved: $e');
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -72,18 +107,29 @@ class _AddNoteScreenState extends ConsumerState<AddNoteScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final online = ref.watch(networkStatusProvider).online;
     return Scaffold(
       appBar: AppBar(title: const Text('Add note')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (!online)
+            const Card(
+              key: Key('note-offline'),
+              child: ListTile(
+                leading: Icon(Icons.cloud_off),
+                title: Text(
+                  'Offline: the note is saved on this phone and sent when '
+                  'the connection is back.',
+                ),
+              ),
+            ),
           TextField(
             key: const Key('note-body'),
             controller: _body,
             minLines: 3,
             maxLines: 10,
             maxLength: 5000,
-            onChanged: (_) => _contentChanged(),
             decoration: const InputDecoration(
               labelText: 'Note',
               border: OutlineInputBorder(),
@@ -105,10 +151,7 @@ class _AddNoteScreenState extends ConsumerState<AddNoteScreen> {
               ),
             ],
             selected: {_visibility},
-            onSelectionChanged: (s) => setState(() {
-              _visibility = s.single;
-              _contentChanged();
-            }),
+            onSelectionChanged: (s) => setState(() => _visibility = s.single),
           ),
           const SizedBox(height: 4),
           Text(
@@ -129,7 +172,13 @@ class _AddNoteScreenState extends ConsumerState<AddNoteScreen> {
           FilledButton(
             key: const Key('note-send'),
             onPressed: _sending ? null : _send,
-            child: Text(_sending ? 'Sending…' : 'Send'),
+            child: Text(
+              _sending
+                  ? 'Sending…'
+                  : online
+                  ? 'Send'
+                  : 'Save offline',
+            ),
           ),
         ],
       ),

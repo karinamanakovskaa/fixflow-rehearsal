@@ -4,7 +4,12 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/api_client.dart';
+import '../core/api_error.dart';
 import '../core/json.dart';
+import '../offline/cached_jobs_repository.dart';
+import '../offline/jobs_cache.dart';
+import '../offline/local_db.dart';
+import '../offline/network_status.dart';
 import 'job_models.dart';
 
 enum JobFilter { active, done, all }
@@ -47,6 +52,16 @@ class RemoteJobsRepository implements JobsRepository {
     JobFilter filter, {
     int offset = 0,
     int limit = 20,
+  }) async => Paged.fromJson(
+    await listJobsJson(filter, offset: offset, limit: limit),
+    JobSummary.fromJson,
+  );
+
+  /// The raw server page (the offline cache stores exactly this).
+  Future<Json> listJobsJson(
+    JobFilter filter, {
+    int offset = 0,
+    int limit = 20,
   }) async {
     final json = await _api.getJson(
       '/requests',
@@ -62,24 +77,39 @@ class RemoteJobsRepository implements JobsRepository {
         'offset': offset,
       }..removeWhere((_, v) => v == null),
     );
-    return Paged.fromJson(json, JobSummary.fromJson);
+    // Parsed once here, so a broken answer never reaches the cache.
+    Paged.fromJson(json, JobSummary.fromJson);
+    return json;
   }
 
   @override
-  Future<JobBundle> loadJob(String id) async {
+  Future<JobBundle> loadJob(String id) async =>
+      JobBundle.fromJson(await loadJobJson(id));
+
+  /// `{detail, estimates, notes, materials}` as the server sent them.
+  Future<Json> loadJobJson(String id) async {
     // The detail first: a 403/404 there ends the load with the right state.
-    final detail = JobDetail.fromJson(await _api.getJson('/requests/$id'));
+    final detail = await _api.getJson('/requests/$id');
     final results = await Future.wait([
       _api.getJson('/requests/$id/estimates', query: {'limit': 100}),
       _api.getJson('/requests/$id/notes', query: {'limit': 100}),
       _api.getJson('/requests/$id/materials', query: {'limit': 100}),
     ]);
-    return JobBundle(
-      detail: detail,
-      estimates: Paged.fromJson(results[0], Estimate.fromJson).items,
-      notes: Paged.fromJson(results[1], Note.fromJson).items,
-      materials: Paged.fromJson(results[2], MaterialUsage.fromJson).items,
-    );
+    final json = {
+      'detail': detail,
+      'estimates': results[0],
+      'notes': results[1],
+      'materials': results[2],
+    };
+    try {
+      JobBundle.fromJson(json);
+    } on FormatException catch (e) {
+      throw ApiFailure(
+        kind: FailureKind.unexpected,
+        serverMessage: 'Unexpected answer from the server (${e.message})',
+      );
+    }
+    return json;
   }
 
   @override
@@ -129,6 +159,16 @@ class RemoteJobsRepository implements JobsRepository {
       _api.getBytes(file.contentUrl);
 }
 
-final jobsRepositoryProvider = Provider<JobsRepository>(
-  (ref) => RemoteJobsRepository(ref.watch(orgApiProvider)),
-);
+/// The server API wrapped with the offline cache (MOB-04). Screens see only
+/// [JobsRepository].
+final jobsRepositoryProvider = Provider<JobsRepository>((ref) {
+  final api = ref.watch(orgApiProvider);
+  final owner = ownerKey(api.session.me.userId, api.session.org.organizationId);
+  final network = ref.read(networkStatusProvider.notifier);
+  return CachedJobsRepository(
+    RemoteJobsRepository(api),
+    JobsCache(ref.watch(localDatabaseProvider), owner),
+    onReachable: (online) =>
+        online ? network.reportOnline() : network.reportOffline(),
+  );
+});

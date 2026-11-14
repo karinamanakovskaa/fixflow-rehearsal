@@ -3,7 +3,7 @@
 > Demo video: _to be added_
 
 FixFlow is a multi-tenant field-service platform: a Python API with PostgreSQL, a Next.js web app
-and a Flutter Android app (technician; in progress).
+and a Flutter Android app (technician, works offline).
 
 ## Requirements
 
@@ -73,7 +73,21 @@ actions the server offers in `allowed_actions` (accept, decline, start, blocked,
 notes, work photos (camera or gallery), material write-off, notifications, profile with "my week"
 (working hours, time off, visits), switch organization, sign out. Completing checks the final note
 (≥ 20 characters) and a work photo of this visit on screen before sending; the server checks again.
-Offline mode (local cache and queued notes/photos) is phase 12.
+
+Offline mode (phase 12):
+
+- the job list (first page of each filter) and every opened job are kept in SQLite on the phone
+  and shown without a network with "Offline copy · updated at …"; the app also starts offline
+  with the last confirmed profile;
+- notes and work photos are written to an **outbox** first (photos as files) and sent when the
+  API answers again — on reconnect, on app start or with **Sync now**; each entry keeps its
+  `client_command_id`, so a replay never creates a duplicate;
+- **Pending sync** (cloud icon with a counter on the job list and the job screen) shows every
+  unsent entry with its queue time, state and the server's reason; Retry / Edit / Delete;
+- if the server refuses an entry (job reassigned, closed, access lost) it becomes a conflict
+  with the reason and stays until the technician decides;
+- accept, status changes, completing and material write-off are disabled offline with an
+  explanation. Demo steps: [docs/DEMO.md](docs/DEMO.md#offline-scenarios-android-e2e-04-e2e-05).
 
 **State management: Riverpod** — the one approach for the whole app:
 
@@ -83,7 +97,8 @@ Offline mode (local cache and queued notes/photos) is phase 12.
   organization is open; all org-scoped providers depend on it, so switching the organization or
   signing out rebuilds them and nothing of the old org stays on screen;
 - data comes from repository providers (`lib/src/jobs/jobs_repository.dart`); screens only know the
-  `JobsRepository` interface, so tests and the phase 12 offline cache can replace it;
+  `JobsRepository` interface; `CachedJobsRepository` (`lib/src/offline/`) wraps the server API
+  with the SQLite cache, and `outboxProvider` owns the queue and the sync;
 - after any change the affected providers are invalidated and the canonical state is fetched again
   from the server (no optimistic "success").
 

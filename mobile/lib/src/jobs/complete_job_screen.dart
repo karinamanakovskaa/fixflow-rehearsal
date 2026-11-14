@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/api_error.dart';
 import '../core/ui_states.dart';
+import '../offline/offline_widgets.dart';
 import 'job_models.dart';
 import 'jobs_providers.dart';
 import 'jobs_repository.dart';
@@ -84,15 +85,17 @@ class _CompleteJobScreenState extends ConsumerState<CompleteJobScreen> {
           error: e,
           onRetry: () => ref.invalidate(jobBundleProvider(widget.jobId)),
         ),
-        data: (b) => _form(context, b.detail),
+        data: (b) =>
+            _form(context, b.detail, isOffline(ref, cachedAt: b.cachedAt)),
       ),
     );
   }
 
-  Widget _form(BuildContext context, JobDetail detail) {
+  Widget _form(BuildContext context, JobDetail detail, bool offline) {
     final theme = Theme.of(context);
     final hasPhoto = detail.visit?.hasCompletionPhoto ?? false;
-    final canComplete = detail.transitionTo('COMPLETED') != null;
+    // MOB-08: completing is checked by the server at that moment.
+    final canComplete = detail.transitionTo('COMPLETED') != null && !offline;
     final noteError = _submitted && _noteLength < minFinalNoteLength
         ? 'At least $minFinalNoteLength characters '
               '(now $_noteLength). Describe what was done.'
@@ -102,7 +105,14 @@ class _CompleteJobScreenState extends ConsumerState<CompleteJobScreen> {
       children: [
         Text(detail.title, style: theme.textTheme.titleMedium),
         const SizedBox(height: 16),
-        if (!canComplete)
+        if (offline)
+          const OnlineOnlyNotice(
+            text:
+                'Offline: completing needs a connection. The server checks '
+                'the final note and a work photo that it has already '
+                'received; a photo waiting in Pending sync does not count yet.',
+          )
+        else if (!canComplete)
           const Card(
             key: Key('complete-not-allowed'),
             child: ListTile(
@@ -153,7 +163,12 @@ class _CompleteJobScreenState extends ConsumerState<CompleteJobScreen> {
                     key: const Key('complete-add-photo'),
                     onPressed: _sending
                         ? null
-                        : () => addWorkPhoto(context, ref, detail.id),
+                        : () => addWorkPhoto(
+                            context,
+                            ref,
+                            detail.id,
+                            detail.title,
+                          ),
                     child: const Text('Add photo'),
                   ),
           ),

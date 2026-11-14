@@ -72,9 +72,8 @@ Dates written in `seed_data.py` are absolute: the holiday on 20 Nov 2026, the va
 
 ## Requests for the demo video (Ala-Too Facility Service)
 
-Status of the clients at the end of phase 7: the backend is complete; the web screens
-(phases 8-10) and the Android app (phases 11-12) are not built yet, so today every step
-below can be done through the API (`http://localhost:8000/docs`, see `docs/API.md`).
+Every step below works in the web app (`http://localhost:3000`) and the Android app (phase 12:
+online and offline); the API (`http://localhost:8000/docs`, see `docs/API.md`) works too.
 
 | What to show | Request (title) | State after the seed | Who acts |
 |---|---|---|---|
@@ -102,7 +101,68 @@ nothing but Python (standard library; the script finds `python3`, `python` or `u
    replay) -> one note; the same id with other text -> `409 IDEMPOTENCY_KEY_REUSED`.
 
 It creates requests titled "Race demo ..." in Ala-Too each run; `reset-demo --yes` removes
-them. Section 3 is the server side of the Android offline outbox (phase 12, not built yet):
-the emulator will reach the API at `http://10.0.2.2:8000`, a USB phone after
-`adb reverse tcp:8000 tcp:8000` at `http://localhost:8000`, and its replays are judged by the
-same idempotency rules.
+them. Section 3 is the server side of the Android offline outbox: the emulator reaches the API
+at `http://10.0.2.2:8000`, a USB phone after `adb reverse tcp:8000 tcp:8000` at
+`http://localhost:8000`, and its replays are judged by the same idempotency rules.
+
+## Offline scenarios (Android, E2E-04, E2E-05)
+
+Preparation (once, before recording):
+
+```bash
+docker compose exec backend uv run python -m app.cli reset-demo --yes   # DESTRUCTIVE, local only
+cd mobile && flutter build apk --debug
+adb install -r build/app/outputs/flutter-apk/app-debug.apk
+```
+
+Sign in on the emulator as `tech.a@demo.fixflow.local` / `demo-pass-2026`. On the web
+(`http://localhost:3000`) sign in as `dispatcher.a@demo.fixflow.local` in another window.
+
+"Airplane mode" on the emulator: swipe down → airplane icon, or from the host:
+
+```bash
+adb shell cmd connectivity airplane-mode enable    # offline
+adb shell cmd connectivity airplane-mode disable   # back online
+```
+
+Restart of the app (a real new process):
+
+```bash
+adb shell am force-stop kg.fixflow.fixflow_technician
+adb shell monkey -p kg.fixflow.fixflow_technician -c android.intent.category.LAUNCHER 1
+```
+
+### A. Offline note + photo, restart, sync (E2E-04)
+
+1. On the phone, open **Conference room AC blows warm air** (SCHEDULED for Timur today):
+   **Accept** → **Start work** (online). The job is now on the phone.
+2. Turn airplane mode on. At the bottom: the **Offline** banner. The job screen shows that
+   accept/status/complete/"Use material" are disabled, and why.
+3. **Add note** → type "Checked the outdoor unit, the fan is dead." → **Save offline**. The
+   message says it is saved on the phone. **Add work photo** → gallery → the same message.
+4. The cloud icon at the top shows **2**. Open it (**Pending sync**): both entries, "Queued at
+   …", "Waiting to be sent".
+5. Force-stop the app and start it again (still offline). It opens without the server: the
+   list says "Offline copy · updated at …", Pending sync still shows **2**.
+6. Turn airplane mode off. Within a few seconds (or tap **Sync now**) the list empties:
+   "Nothing waiting". The banner disappears.
+7. On the web (dispatcher), open the same request: **one** note and **one** photo, not two.
+
+### B. Reassigned while offline → conflict (E2E-05)
+
+1. On the phone, open an open job of Timur that shows **Add note** (e.g. the job from A after
+   another `reset-demo --yes`), so it is cached. Turn airplane mode on.
+2. **Add note** → "Customer asked to come after 15:00." → **Save offline**.
+3. On the web, the dispatcher opens the same request → **Remove assignment** → reason
+   "Technician is sick" → confirm. (Or assign it to another technician.)
+4. Turn airplane mode off on the phone. The sync sends the note; the server answers 404 (the
+   job is no longer visible to Timur). The cloud icon turns red.
+5. Open **Pending sync**: the card is red, "Conflict: needs your decision", with the reason
+   "This job is no longer available to you: it was reassigned to someone else, unassigned or
+   removed." The text of the note is still there.
+6. Show the choices: **Retry** (sends the same command again → still refused, still kept),
+   **Edit**, **Delete** → "Delete this note?" → **Keep** (nothing happens) / **Delete** (gone).
+7. On the web: the request has **no** note from Timur — nothing was published silently.
+
+What the automated tests cover of A and B: `mobile/test/offline_test.dart` ("E2E-04 …",
+"E2E-05 …") and `mobile/test/outbox_sync_test.dart` (restart, replay, conflicts).

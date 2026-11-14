@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../jobs/jobs_list_screen.dart';
 import '../notifications/notifications.dart';
+import '../offline/offline_widgets.dart';
+import '../offline/outbox_controller.dart';
 import '../notifications/notifications_screen.dart';
 import '../profile/profile_screen.dart';
 
@@ -20,13 +22,23 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final unread = ref.watch(notificationsProvider).value?.unreadCount ?? 0;
+    // Keeps the outbox alive while signed in: it sends what waits on start
+    // and whenever the connection comes back (MOB-06).
+    ref.watch(outboxProvider);
     return Scaffold(
-      body: IndexedStack(
-        index: _tab,
-        children: const [
-          JobsListScreen(),
-          NotificationsScreen(),
-          ProfileScreen(),
+      body: Column(
+        children: [
+          Expanded(
+            child: IndexedStack(
+              index: _tab,
+              children: const [
+                JobsListScreen(),
+                NotificationsScreen(),
+                ProfileScreen(),
+              ],
+            ),
+          ),
+          const OfflineBanner(),
         ],
       ),
       bottomNavigationBar: NavigationBar(

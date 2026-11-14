@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,11 +7,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/api_client.dart';
 import '../core/api_error.dart';
 import '../core/json.dart';
+import '../offline/jobs_cache.dart';
+import '../offline/local_db.dart';
 import '../settings/api_settings.dart';
 import 'auth_models.dart';
 import 'token_store.dart';
 
 const _selectedOrgKey = 'selected_org_id';
+const _savedMeKey = 'saved_me';
 
 /// The single source of "who is signed in, in which organization".
 /// Server answers decide every transition; nothing here grants access.
@@ -36,16 +40,27 @@ class AuthController extends Notifier<AuthState> {
       final r = await ref
           .read(dioProvider)
           .get<Object?>('/me', options: ownAuthOptions(token: token));
-      final me = Me.fromJson(asJson(r.data));
+      final json = asJson(r.data);
+      final me = Me.fromJson(json);
+      await _rememberMe(json);
       state = SignedIn(token: token, me: me, org: _initialOrg(me));
     } on DioException catch (e) {
       final failure = ApiFailure.from(e);
       if (failure.kind == FailureKind.unauthorized) {
         await _forget();
         state = SignedOut(notice: _noticeFor(failure.code));
-      } else {
-        state = AuthRestoreFailed(failure.userMessage);
+        return;
       }
+      // MOB-04: no network on start → open the saved jobs and the outbox
+      // with the last confirmed profile. This grants nothing: every queued
+      // command is still checked by the server, and a 401 then signs out.
+      final offline =
+          failure.kind == FailureKind.network ||
+          failure.kind == FailureKind.timeout;
+      final saved = offline ? _savedMe() : null;
+      state = saved == null
+          ? AuthRestoreFailed(failure.userMessage)
+          : SignedIn(token: token, me: saved, org: _initialOrg(saved));
     } on FormatException catch (e) {
       state = AuthRestoreFailed('Unexpected answer from the server: $e');
     }
@@ -76,6 +91,10 @@ class AuthController extends Notifier<AuthState> {
     }
     final me = Me.fromJson(data);
     await _store.write(token);
+    await _rememberMe({
+      'user': data['user'],
+      'memberships': data['memberships'],
+    });
     state = SignedIn(token: token, me: me, org: _initialOrg(me));
   }
 
@@ -102,6 +121,12 @@ class AuthController extends Notifier<AuthState> {
   Future<void> logout() async {
     final current = state;
     if (current is SignedIn) {
+      // Cached jobs hold customer names and addresses: gone with the
+      // session. The outbox stays until the technician decides (MOB-07).
+      await JobsCache.clearUser(
+        ref.read(localDatabaseProvider),
+        current.me.userId,
+      );
       try {
         await ref
             .read(dioProvider)
@@ -128,7 +153,24 @@ class AuthController extends Notifier<AuthState> {
 
   Future<void> _forget() async {
     await _store.clear();
-    await ref.read(sharedPreferencesProvider).remove(_selectedOrgKey);
+    final prefs = ref.read(sharedPreferencesProvider);
+    await prefs.remove(_selectedOrgKey);
+    await prefs.remove(_savedMeKey);
+  }
+
+  /// The last `/me` the server confirmed (names and memberships, no secrets).
+  Future<void> _rememberMe(Json json) => ref
+      .read(sharedPreferencesProvider)
+      .setString(_savedMeKey, jsonEncode(json));
+
+  Me? _savedMe() {
+    final raw = ref.read(sharedPreferencesProvider).getString(_savedMeKey);
+    if (raw == null) return null;
+    try {
+      return Me.fromJson(asJson(jsonDecode(raw)));
+    } on FormatException {
+      return null;
+    }
   }
 
   Membership? _initialOrg(Me me) {

@@ -959,3 +959,66 @@ then `cd mobile && flutter run` (or install the APK). Sign in as `tech.a@demo.fi
    `tech.a` again on the web and sign in.
 9. Settings: wrong API address → "API not ready" on the login screen; reset to default → ready.
 10. Sign out → login screen; the job list is not visible after reopening the app.
+
+## Phase 12 — Android offline mode (2026-11-14)
+
+### Automated checks (real output, shortened)
+
+```
+$ cd mobile && dart format --output=none --set-exit-if-changed lib test && flutter analyze && flutter test
+Formatted 48 files (0 changed) in 0.18 seconds.
+No issues found! (ran in 9.1s)
+00:15 +62: All tests passed!
+
+$ flutter build apk --debug
+Running Gradle task 'assembleDebug'...                            153.2s
+√ Built build\app\outputs\flutter-apk\app-debug.apk
+```
+
+The backend was not changed in this phase.
+
+New mobile tests (17):
+
+- `outbox_sync_test.dart` (11; real SQLite file through `sqflite_common_ffi`, closed and opened
+  again to simulate a new process): entries, order, content and the photo file survive a restart;
+  an entry interrupted while sending is pending again; sign-out clears the cache but keeps the
+  outbox; a lost answer is replayed with the same id → one note; killed mid-send → restart →
+  same id → one photo, photo file removed after the server confirmed; order per job; unassigned
+  (404) → conflict with the reason, draft kept, later entries of that job wait, other jobs go on,
+  a conflict is not retried by itself; retry = same id, edit = new id at the same queue position,
+  delete only on request; 5xx → FAILED then sent; 401 stops the sync and keeps everything; a photo
+  whose file disappeared becomes a conflict.
+- `offline_test.dart` (6; whole app, fake network): offline after a restart shows the cached list
+  and job with "Offline copy · updated at", transitions and "Use material" disabled with the
+  explanation, notes still possible; a never-opened job is not invented offline; **E2E-04** offline
+  note + photo → restart offline → queue still there (Pending sync: 2, "Queued at") → online →
+  exactly one POST per note/file, queue empty; **E2E-05** job taken away while offline → one POST
+  answered 404 → conflict with the reason, text kept, Retry re-sends the same id, Delete needs
+  confirmation; edit of a conflicting note sends a new id; sign-out warns about unsent entries,
+  keeps the outbox and deletes the cached jobs.
+
+The 45 phase 11 tests pass unchanged (the harness now also provides an in-memory database, a
+temporary photo folder inside `mobile/.dart_tool/` and a fake connectivity source).
+
+Mutation checks (each reverted afterwards):
+
+- a conflict deletes the draft instead of keeping it → 4 tests fail (both conflict tests in
+  `outbox_sync_test.dart`, "E2E-05 …" and "edit a conflicting note …");
+- a replay uses a new client command id per attempt → 8 tests fail (all replay/conflict tests and
+  the phase 11 "a note retried after a lost answer reuses its client id").
+
+### API against the running stack
+
+The server answers that the client turns into the E2E-05 conflict: `tech.a` posting a note with
+one `client_command_id` twice to a TRIAGED request with no visit of theirs →
+`attempt 1 -> HTTP 404`, `attempt 2 -> HTTP 404`,
+`{"error":{"code":"REQUEST_NOT_FOUND",...}}`; nothing is stored. The client maps 404 to "This job
+is no longer available to you…" and keeps the draft.
+
+### Manual emulator check (to do by the project owner)
+
+Follow [DEMO.md → Offline scenarios](DEMO.md#offline-scenarios-android-e2e-04-e2e-05): scenario A
+(offline note + photo, force-stop and restart, back online → one note and one photo on the web)
+and scenario B (dispatcher removes the assignment while the phone is offline → red conflict card
+with the reason, nothing on the web). Not done yet: `adb` is not available in this session, so
+E2E-04/05 stay PARTIAL in PROGRESS.md until this walkthrough is recorded here.

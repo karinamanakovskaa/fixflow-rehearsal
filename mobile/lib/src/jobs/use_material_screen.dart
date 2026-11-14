@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/ui_states.dart';
+import '../offline/offline_widgets.dart';
 import 'job_models.dart';
 import 'jobs_providers.dart';
 import 'jobs_repository.dart';
@@ -79,10 +80,18 @@ class _UseMaterialScreenState extends ConsumerState<UseMaterialScreen> {
   @override
   Widget build(BuildContext context) {
     final items = ref.watch(_stockItemsProvider(_query));
+    // MOB-08: the stock check is atomic on the server, so never offline.
+    final offline = isOffline(ref);
     return Scaffold(
       appBar: AppBar(title: const Text('Use material')),
       body: Column(
         children: [
+          if (offline)
+            const OnlineOnlyNotice(
+              text:
+                  'Offline: writing off materials needs a connection. The '
+                  'server checks the stock at that moment.',
+            ),
           Padding(
             padding: const EdgeInsets.all(12),
             child: TextField(
@@ -110,7 +119,7 @@ class _UseMaterialScreenState extends ConsumerState<UseMaterialScreen> {
                         for (final item in list)
                           ListTile(
                             key: Key('item-${item.code}'),
-                            enabled: !_sending,
+                            enabled: !_sending && !offline,
                             title: Text('${item.code} · ${item.name}'),
                             subtitle: Text(
                               'In stock: ${item.onHand} ${item.unit} · '

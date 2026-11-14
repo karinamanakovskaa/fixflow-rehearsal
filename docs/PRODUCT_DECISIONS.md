@@ -756,13 +756,70 @@ action opens a dialog with the server's reason and the request ID. After `STATUS
 `ILLEGAL_TRANSITION`, `NOT_ASSIGNED_TECHNICIAN`, `ESTIMATE_NOT_APPROVED` and
 `REQUEST_NOT_IN_PROGRESS` the job is fetched again. Any 401 on a call that carried the token (expired,
 revoked, disabled account) deletes the token, closes all screens and shows the login screen with the
-reason. If the server cannot be reached at app start, the token is kept and "Try again" is offered.
+reason. If the server cannot be reached at app start, the token is kept and "Try again" is offered
+(phase 12: with a saved profile the app opens offline instead, see below).
 
 ### One client command id per user action
 A note, a work photo and a write-off each get a UUID when the user sends them. Retrying after a
 network error or a 5xx re-sends the same id, so the server stores the action once (API-03). Editing
-the note text or switching its visibility creates a new id. Phase 12 queues the same command objects.
+the note text or switching its visibility creates a new id. Phase 12 keeps notes and photos in the
+outbox with that id (see "Android: offline mode").
 
 ### Live updates on the phone
 The app does not hold an SSE connection in phase 11. Lists and details are fetched when a screen
 opens, after every action and on pull-to-refresh; the notifications tab reloads when it is opened.
+
+## Android: offline mode (phase 12)
+
+### Cache and outbox belong to one user in one organization
+Every cache row and outbox entry carries the owner `user_id:organization_id`. Another account or
+another organization on the same phone never sees them. The cache stores the server's raw JSON
+(first page of each job list filter, every job the technician opened) and the same parsers read
+it, so an offline screen shows exactly what the server last said. A job that was never opened is
+not shown offline ("Could not load"), and a 403/404 for a job deletes its cached copy.
+
+### Signing out deletes the cached jobs, not the outbox
+Cached jobs contain customer names, addresses and access notes, so they are deleted on sign-out.
+Unsent notes and photos are drafts the technician has not decided about (MOB-07): they stay on the
+phone and are sent after the same user signs in again to the same organization. The sign-out
+dialog says how many entries are unsent.
+
+### Everything goes through the outbox, online too
+A note or work photo is first written to the outbox (row in SQLite, photo as a file in the app's
+private folder; Android cannot read large BLOBs reliably), then sent right away if the server is
+reachable. One path for online and offline keeps the order inside a job the same and means a
+killed app never loses a note. The outbox id **is** the `client_command_id` for the entry's whole
+life, so every replay is judged by the server's idempotency (API-03).
+
+### Online means "the API answers", not "Wi-Fi is on"
+`connectivity_plus` says whether any interface is up; the app is online only when
+`GET /health/ready` also answers. Any real call that cannot reach the server switches to offline;
+while offline the API is probed every 15 seconds and on the banner's "Check" button. Going back
+online starts a sync; so do app start and "Sync now".
+
+### What the server's refusal means for a queued entry
+- network error or timeout → stays PENDING, the sync stops (the rest waits for the connection);
+- 401 → stays PENDING; the session ends as usual and the entry is sent after sign-in;
+- 5xx / 429 → FAILED, sent again on the next sync;
+- 403 / 404 / 409 / 422 → CONFLICT with a reason in words ("You are no longer assigned…",
+  "no longer available to you…", "closed or canceled…", "only while the work is in progress…").
+  A conflict is never retried or deleted automatically. The technician chooses: **Retry** (same
+  id), **Edit** (notes; new id because the content changed, same place in the queue) or
+  **Delete** (with confirmation).
+
+### Order inside a job
+Entries are sent in the order they were made. If an entry of a job is in CONFLICT or FAILED, the
+later entries of that job wait; other jobs are synced independently.
+
+### What is allowed offline
+Notes, if the cached job allows `add_note`; work photos, if the cached status is IN_PROGRESS or
+BLOCKED (the server's rule). Accept, decline, start, block/resume, complete and material write-off
+are disabled with an explanation: the server decides them at that moment (estimate approval,
+stock, the current status), so queuing them could only produce surprises. A photo waiting in the
+outbox does not count for completion; the completion check uses only what the server received.
+
+### Offline app start
+If the token is saved and the server cannot be reached, the app opens with the last `/me` the
+server confirmed (kept in shared preferences; names and memberships only). This grants nothing:
+every command still goes to the server, and its 401 ends the session. Without a saved profile
+the phase 11 behaviour stays ("Cannot reach the server" + "Try again").

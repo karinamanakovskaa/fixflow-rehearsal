@@ -64,19 +64,29 @@ class Paged<T> {
     required this.total,
     required this.limit,
     required this.offset,
+    this.cachedAt,
   });
 
-  factory Paged.fromJson(Json json, T Function(Json) item) => Paged(
+  factory Paged.fromJson(
+    Json json,
+    T Function(Json) item, {
+    DateTime? cachedAt,
+  }) => Paged(
     items: asJsonList(json['items']).map(item).toList(),
     total: integer(json, 'total'),
     limit: integer(json, 'limit'),
     offset: integer(json, 'offset'),
+    cachedAt: cachedAt,
   );
 
   final List<T> items;
   final int total;
   final int limit;
   final int offset;
+
+  /// Null: fresh from the server. Otherwise read from the phone's cache
+  /// (no network), last synced at this time.
+  final DateTime? cachedAt;
 
   bool get hasMore => offset + items.length < total;
 }

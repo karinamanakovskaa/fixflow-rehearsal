@@ -1,19 +1,21 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:uuid/uuid.dart';
 
 import '../core/ui_states.dart';
+import '../offline/outbox_controller.dart';
 import '../photos/photo_source.dart';
 import 'job_models.dart';
 import 'jobs_providers.dart';
 import 'jobs_repository.dart';
 
-/// Asks camera or gallery, uploads the photo as EVIDENCE of this visit and
-/// refreshes the job. Returns true only after the server stored it.
+/// Asks camera or gallery, queues the photo as EVIDENCE of this visit and
+/// sends it if the server is reachable. Returns true only after the server
+/// stored it; offline it stays in the outbox (MOB-05).
 Future<bool> addWorkPhoto(
   BuildContext context,
   WidgetRef ref,
   String jobId,
+  String jobTitle,
 ) async {
   final origin = await showModalBottomSheet<PhotoOrigin>(
     context: context,
@@ -50,30 +52,73 @@ Future<bool> addWorkPhoto(
   }
   if (photo == null || !context.mounted) return false;
 
-  // One command per photo: a retry re-sends the same client command id.
-  final command = PhotoCommand(
-    clientCommandId: const Uuid().v4(),
-    bytes: photo.bytes,
-    fileName: photo.fileName,
+  // The photo is saved in the outbox first (one client command id for its
+  // whole life): "Retry" re-sends the same id, so the server stores it once.
+  final outbox = ref.read(outboxProvider.notifier);
+  var outcome = await _withProgress(
+    context,
+    'Saving photo…',
+    outbox.submitPhoto(
+      jobId: jobId,
+      jobTitle: jobTitle,
+      bytes: photo.bytes,
+      fileName: photo.fileName,
+    ),
   );
-  final repo = ref.read(jobsRepositoryProvider);
   while (true) {
-    try {
-      await _withProgress(
-        context,
-        'Uploading photo…',
-        repo.uploadWorkPhoto(jobId, command),
-      );
-      if (!context.mounted) return true;
-      refreshJob(ref, jobId);
-      showSuccess(context, 'Work photo added');
-      return true;
-    } on Exception catch (e) {
-      if (!context.mounted) return false;
-      if (!await askRetry(context, e) || !context.mounted) return false;
+    if (!context.mounted) return outcome is Sent;
+    switch (outcome) {
+      case Sent():
+        refreshJob(ref, jobId);
+        showSuccess(context, 'Work photo added');
+        return true;
+      case Queued():
+        showSuccess(
+          context,
+          'Photo saved on this phone. It is sent automatically when the '
+          'connection is back (see Pending sync).',
+        );
+        return false;
+      case SendFailed(:final reason) || SendConflict(:final reason):
+        final retry = await _askPhotoRetry(context, reason);
+        if (!retry || !context.mounted) return false;
+        try {
+          outcome = await _withProgress(
+            context,
+            'Uploading photo…',
+            outbox.retry(outcome.itemId),
+          );
+        } on OutboxItemGone {
+          return false;
+        }
     }
   }
 }
+
+Future<bool> _askPhotoRetry(BuildContext context, String reason) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const Key('retry-dialog'),
+        title: const Text('Photo not sent'),
+        content: Text(
+          '$reason\n\nThe photo is kept in Pending sync until you retry or '
+          'delete it.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Later'),
+          ),
+          FilledButton(
+            key: const Key('retry-button'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Retry'),
+          ),
+        ],
+      ),
+    ) ??
+    false;
 
 /// Shows a blocking progress dialog while [future] runs.
 Future<T> _withProgress<T>(

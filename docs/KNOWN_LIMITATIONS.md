@@ -51,11 +51,14 @@ with every phase and is finalized in phase 13.
 | **The race demo leaves data behind.** Every run adds "Race demo ..." requests (all closed or canceled) and a deactivated `RACE-...` stock item; the smoke test adds "Smoke ..." requests. | Accepted for dev scripts; `reset-demo --yes` restores the seed. | `GET /api/v1/requests?q=Race` |
 | **Scripts assume the demo accounts.** `smoke.sh` and `race-demo.sh` log in with the seeded emails and the DEMO-ONLY password. | By design (QA-08 checks a seeded system). | `./scripts/smoke.sh` |
 
-## Android app (phase 11)
+## Android app (phases 11-12)
 
 | Limitation | Status / mitigation | How to verify |
 |---|---|---|
-| **No offline mode yet.** Without a network the app shows "Cannot connect to the API" and keeps nothing locally; MOB-04..07 (local cache, queued notes/photos, sync conflicts) are phase 12. | Commands already carry stable client command ids, and screens use the `JobsRepository` interface, so the offline layer is added below the screens. | Airplane mode → list shows the error state with "Try again"; nothing is reported as saved. |
+| **Offline copy is partial.** Only the first page (20) of each job filter and the jobs the technician opened are stored; "Load more", photo thumbnails, stock items and notifications need the network. | The jobs a technician works on are the ones they open; a job never opened shows "Could not load" offline instead of invented data. | Airplane mode → job list from the cache with "Offline copy · updated at …"; an unopened job → "Could not load". |
+| **No background sync.** The outbox is sent while the app is open (on reconnect, on start, "Sync now"); nothing is sent while the app is closed (no WorkManager). | The queue survives restarts, so it is sent on the next start. | Queue a note offline, close the app, turn the network on, open the app → sent. |
+| **The cache is not encrypted.** The SQLite file and queued photos live in the app's private storage (not readable by other apps on a normal phone), but they are not encrypted at rest. | Sign-out deletes the cached jobs; the session token itself is in Android secure storage. | — |
+| **Unsent drafts outlive sign-out.** They are kept for the same user and organization (MOB-07) and only shown after that user signs in again there. | The sign-out dialog shows the number of unsent entries. | Queue a note offline → Profile → Sign out → the warning shows the count. |
 | **No live push on the phone.** No SSE connection; data is refreshed on screen open, after actions and by pull-to-refresh. | Accepted for phase 11 (see PRODUCT_DECISIONS). | Change a job on the web, pull down on the phone. |
 | **Photos are uploaded one at a time and only as work photos (`EVIDENCE`).** Notes are text only on the phone; the web shows the photos in the request. | Enough for the completion rule (LIFE-05). | Job → "Add work photo". |
 | **Availability is read-only on the phone.** | An admin edits it on the web. | Profile → "My week". |
