@@ -258,6 +258,18 @@ customer (own active properties and their assets). Technician: `403` on these li
 | POST | `/requests/{id}/notes` | anyone who sees the request | `{body 1–5000, visibility PUBLIC\|INTERNAL, client_command_id}` → `201`; customer + INTERNAL → `403 INTERNAL_NOTE_FORBIDDEN`; CLOSED/CANCELED → `409 REQUEST_FINAL`; idempotent (see below) |
 | GET | `/requests/{id}/notes` | anyone who sees the request | oldest first; customers get PUBLIC notes only. Notes have no edit/delete endpoints |
 
+Visit fields of `GET /requests/{id}`: `current_assignment` (the active visit or `null`);
+`last_visit` (the latest COMPLETED visit, only when there is no active one — so a finished request
+still shows technician and time); `default_visit_start` (DISPATCHER/ADMIN only, `null` for others
+and for final requests: the next working slot of the org calendar on a 30-minute grid, the default
+start of the assign form).
+
+Timeline kinds: `CREATED`, `STATUS_CHANGED`, `NOTE` (summary "Note", or e.g. "Triage note"),
+`ASSIGNED`, estimate/material/file/feedback entries. Triage: staff get `TRIAGE_UPDATED`
+("Priority changed: Normal → High; Category changed: …", details `before`/`after` with the
+reason); the customer gets `PRIORITY_CHANGED` / `CATEGORY_CHANGED` with details `{from, to}` and
+no reason. `DUPLICATE_MARKED` is staff-only.
+
 Transition errors: `409 ILLEGAL_TRANSITION` (not in the table), `409 USE_ASSIGNMENT_ENDPOINT`
 (`→ SCHEDULED`, use `POST /requests/{id}/assignment`), `409 STATUS_CHANGED` (stale `expected_status`), `403
 TRANSITION_FORBIDDEN_FOR_ROLE`, `403 NOT_ASSIGNED_TECHNICIAN`, `404 REQUEST_NOT_FOUND`, `422

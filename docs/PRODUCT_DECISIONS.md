@@ -823,3 +823,48 @@ If the token is saved and the server cannot be reached, the app opens with the l
 server confirmed (kept in shared preferences; names and memberships only). This grants nothing:
 every command still goes to the server, and its 401 ends the session. Without a saved profile
 the phase 11 behaviour stays ("Cannot reach the server" + "Try again").
+
+## Fixes from the manual check (2026-11-14)
+
+### Last visit of a finished request
+`RequestDetail.last_visit` is the latest visit with status COMPLETED (by end time), given only
+when there is no active visit. A completed or closed request therefore shows who came and when,
+for the customer, the staff and the technician. Declined, unassigned or canceled visits are not
+shown as "the last visit": nobody did the work there.
+
+### The customer sees priority and category changes, not the reason
+The SLA deadline the customer sees depends on the priority, so a change must be explained in their
+history: `PRIORITY_CHANGED` "Priority changed: Normal → High" and `CATEGORY_CHANGED`. The
+dispatcher's reason is internal (it may be about the customer) and is never sent to the customer;
+staff see one `TRIAGE_UPDATED` entry with both changes and the reason. Duplicate marks stay
+internal.
+
+### Default start of a new visit
+The visit form starts at, in this order: the current visit (reschedule), the customer's preferred
+start if it is still ahead, otherwise the server's `default_visit_start`: the first moment from now
+that is inside the org's working hours (weekends and holidays skipped), on a 30-minute grid of the
+org time zone, with room for the whole default visit length inside the same working interval (if
+no interval is long enough, the first aligned working moment). It is computed on the server from
+the same calendar as the SLA (`domain/sla.py`), so web and server never disagree. It is only a
+suggestion; every rule is checked again on assignment.
+
+### Date and time fields
+All date fields use one format in every browser: `dd.mm.yy` (day first, always) and 24-hour
+`HH:MM`, typed with automatic dots/colon or picked in a pop-up calendar (Monday first). Allowed
+years: the previous year to two years ahead; a reason for a wider range has not come up (holidays,
+time off, visits and report periods are all near "now"). Text that is incomplete or not a real
+date is shown as an error and keeps the form from being sent; it is never silently replaced or
+dropped. Values sent to the API are unchanged (ISO dates, UTC instants).
+
+### Android look
+The app uses the web colors (primary, status colors, light and dark, following the phone setting).
+Status, priority and SLA are chips with an icon and a text, so color is never the only signal; all
+chip colors have a contrast of at least 4.5:1 (checked by a test). The next step of a job
+(Accept, Start work, Resume, Complete) is a large button at the bottom of the screen; Decline,
+Blocked, notes, photos and materials are in the Actions card.
+
+### Demo notifications
+The seed creates 2–3 notifications for every demo membership (customers, dispatchers, admins,
+technicians, the multi-org user in both orgs), linked only to requests that member may open. They
+are ordinary rows (no special flag beyond `payload.seed`), so the bell, the unread counter and
+"mark as read" work on them like on live ones.

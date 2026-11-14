@@ -1022,3 +1022,74 @@ Follow [DEMO.md → Offline scenarios](DEMO.md#offline-scenarios-android-e2e-04-
 and scenario B (dispatcher removes the assignment while the phone is offline → red conflict card
 with the reason, nothing on the web). Not done yet: `adb` is not available in this session, so
 E2E-04/05 stay PARTIAL in PROGRESS.md until this walkthrough is recorded here.
+
+## Fixes from the manual check, web + Android (2026-11-14)
+
+What the project owner found while clicking through the web app and the Android app, and how
+each point is fixed and tested:
+
+| # | Problem | Fix | Tests |
+|---|---|---|---|
+| 1 | Completed/closed request: "Not scheduled yet" (web), "No active visit" (Android) | API `last_visit` = latest COMPLETED visit when none is active; web and Android show technician, time, "Completed" | `test_request_detail_extras.py` (3), `RequestDetailView.test.tsx`, `ui_redesign_test.dart` |
+| 2 | Customer does not see a priority/category change although the SLA deadline moves | Customer timeline gets `PRIORITY_CHANGED` / `CATEGORY_CHANGED` ("Priority changed: Normal → High"), details `{from, to}` only, no reason; staff keep `TRIAGE_UPDATED` with the reason | `test_customer_sees_priority_and_category_changes_without_the_reason`, `test_duplicate_mark_stays_internal` |
+| 3 | Assign form starts at "now" (Saturday 13:00), every technician "Not available" | Pure `domain/sla.next_working_start` (org calendar, 30-minute grid, whole visit must fit); API `default_visit_start` for staff; web uses it when there is no current visit or future preferred time | `test_sla_domain.py` (11 new cases), `test_dispatcher_gets_a_default_visit_start_in_working_time`, `AssignmentPanel.test.tsx` (3) |
+| 4 | No "show password" | Eye button with `aria-label` / `aria-pressed` on the web sign-in form and the session-expired dialog; Android suffix button with tooltip | `PasswordToggle.test.tsx` (2), `ui_redesign_test.dart` |
+| 5 | "1 requests" | `plural()` / `countWithUnit()` everywhere a count is shown (charts, overview, schedule, candidates, maintenance, staff, SLA budget); Android sign-out warning | `lib/format.test.ts`, updated assertions in `AssignmentPanel`, `ScheduleView`, `ReportsPage` tests |
+| 6 | Native date inputs: typing "25" first is taken as the month in Chrome | `DateField` / `DateTimeField` / `TimeField`: dd.mm.yy text + pop-up calendar (Monday first, previous year … +2), 24-hour HH:MM; strict parsing; invalid text fails form validation. No `type="date"`, `datetime-local` or `time` input is left in `web/src` | `lib/dates.test.ts` (8), `date-field.test.tsx` (9), `NewRequestForm.test.tsx` (half-typed time blocks sending), `SettingsPage.test.tsx` now types `20.11.26` |
+| 7 | Android looks grey and is hard to read | Theme from the web tokens, light + dark (follows the phone); status/priority/SLA chips with icon + text in the web colors; every section a card with an icon; the next step (Accept / Start work / Resume / Complete) is a large button at the bottom | `ui_redesign_test.dart` (contrast ≥ 4.5:1 for every chip in both themes, icon + label per status, dark mode, bottom button) |
+| 8 | Android history: "Note note (Timur Technician)" | Server summary "Note" for plain notes; Android line "Note — Timur Technician" + the note text; status changes as "Status: In progress" | `test_plain_note_is_not_called_note_note`, `ui_redesign_test.dart` (3) |
+| 9 | Empty notification bell in the demo | `app/seeding/notifications.py`: 2–3 notifications for every demo membership (all roles, tech.a included), linked to requests that member can see, newest unread, deterministic ids + `ON CONFLICT DO NOTHING` | `test_every_demo_member_has_notifications` (incl. second run adds none, API shows only own) |
+
+Existing tests whose text legitimately changed (the assertion is as strict as before): the
+"visit(s)" / "technician(s)" texts in `AssignmentPanel`, `ScheduleView`, `ReportsPage` tests;
+the holiday date and the reschedule start (`17.11.26` + `10:00`) are typed/read in the new
+format; three Android tests scroll to the lower cards first (`scrollJobTo` in the harness:
+100 px steps, because a test drag flings over short cards).
+
+### Automated checks (real output, shortened)
+
+```
+$ cd backend && uv run ruff check . && uv run ruff format --check . && uv run ty check . && uv run pytest -q
+All checks passed!
+151 files already formatted
+All checks passed!
+927 passed, 1 warning in 293.08s (0:04:53)
+
+$ cd web && bun run lint && bun run typecheck && bun run test:ci && bun run build
+$ eslint . --max-warnings=0
+✓ Types generated successfully
+ Test Files  30 passed (30)
+      Tests  128 passed (128)
+✓ Compiled successfully
+
+$ cd mobile && dart format --output=none --set-exit-if-changed lib test && flutter analyze && flutter test
+Formatted 50 files (0 changed) in 0.21 seconds.
+No issues found! (ran in 3.6s)
+00:16 +73: All tests passed!
+
+$ flutter build apk --debug
+√ Built build\app\outputs\flutter-apk\app-debug.apk
+
+$ docker compose up --build -d && docker compose exec backend uv run python -m app.cli seed
+Seed complete: ..., requests_created=0, ..., notifications_created=51
+$ ./scripts/smoke.sh
+SMOKE TEST PASSED
+```
+
+The seed was run on the existing demo database: it only added the notifications (nothing else was
+created or changed, SEED-04).
+
+### Manual check (to do by the project owner)
+
+- Web, `customer.a`: open a completed request → "Technician visit: Timur Technician, … ·
+  Completed"; a request whose priority the dispatcher changed → "Priority changed: Normal → High"
+  in History, no reason text.
+- Web, `dispatcher.a`, on a weekend or after 18:00: a request → visit panel → Start is the next
+  working day 09:00 (or the next :00/:30 in working hours).
+- Web, Admin → Settings → Holidays: type `25.12.26` → saved as 25 Dec 2026; the calendar button
+  opens a month view; `31.02.26` shows an error.
+- Sign-in page and the session-expired dialog: the eye button shows/hides the password.
+- The bell is not empty for every demo account (also `tech.a` on Android).
+- Android: install the new APK (`adb install -r mobile/build/app/outputs/flutter-apk/app-debug.apk`),
+  switch the phone between light and dark mode, open a job: colored chips, section cards, the big
+  button at the bottom; a completed job shows its last visit; History has no "Note note".
