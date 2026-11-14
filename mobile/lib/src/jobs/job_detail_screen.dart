@@ -276,7 +276,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           title: 'Estimate',
           children: [
             if (b.currentEstimate == null)
-              const Text('No estimate.')
+              const _EmptyText('No estimate.')
             else ...[
               Text(
                 'v${b.currentEstimate!.version} · '
@@ -298,7 +298,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           title: 'Work photos',
           children: [
             if (d.attachments.isEmpty)
-              const Text('No photos yet.')
+              const _EmptyText('No photos yet.')
             else
               Wrap(
                 spacing: 8,
@@ -312,7 +312,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           title: 'Materials used',
           children: [
             if (b.materials.isEmpty)
-              const Text('Nothing written off.')
+              const _EmptyText('Nothing written off.')
             else
               for (final m in b.materials)
                 Text(
@@ -326,7 +326,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           title: 'Notes',
           children: [
             if (b.notes.isEmpty)
-              const Text('No notes yet.')
+              const _EmptyText('No notes yet.')
             else
               for (final n in b.notes)
                 ListTile(
@@ -383,7 +383,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
       title: 'Visit',
       children: [
         if (visit == null)
-          const Text('No visit planned.')
+          const _EmptyText('No visit planned.')
         else ...[
           Text(
             formatRange(visit.startAt, visit.endAt, zone),
@@ -397,6 +397,10 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
             style: visitStyle(visit.status, Theme.of(context).brightness),
             label: 'Visit ${visitStatusLabel(visit.status)}',
           ),
+          if (current?.customerAnswer case final answer?) ...[
+            const SizedBox(height: 12),
+            _VisitAnswerLine(answer: answer, zone: zone),
+          ],
         ],
       ],
     );
@@ -609,6 +613,91 @@ class _ActionsBar extends ConsumerWidget {
     return primary
         ? FilledButton(key: key, onPressed: onPressed, child: child)
         : OutlinedButton(key: key, onPressed: onPressed, child: child);
+  }
+}
+
+/// "Nothing here" inside a section: quieter than the content around it.
+class _EmptyText extends StatelessWidget {
+  const _EmptyText(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Text(
+      text,
+      style: theme.textTheme.bodyMedium?.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    );
+  }
+}
+
+/// Phase 14: what the customer answered about the planned visit, so the
+/// technician does not drive to an empty site.
+class _VisitAnswerLine extends StatelessWidget {
+  const _VisitAnswerLine({required this.answer, required this.zone});
+
+  final VisitAnswer answer;
+  final String zone;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final start = answer.windowStart;
+    final end = answer.windowEnd;
+    final text = answer.confirmed
+        ? 'Visit confirmed by customer'
+        : start != null && end != null
+        ? 'Customer asks to reschedule: ${formatRange(start, end, zone)}'
+        : 'Customer asks to reschedule';
+    final color = answer.confirmed
+        ? theme.colorScheme.primary
+        : theme.colorScheme.error;
+    return Semantics(
+      container: true,
+      child: Column(
+        key: const Key('visit-response'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                answer.confirmed
+                    ? Icons.event_available_outlined
+                    : Icons.event_busy_outlined,
+                size: 20,
+                color: color,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  text,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (!answer.confirmed)
+            Padding(
+              padding: const EdgeInsets.only(left: 28, top: 4),
+              child: Text(
+                'Wait for a new time from the dispatcher.',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          if (answer.comment case final comment?)
+            Padding(
+              padding: const EdgeInsets.only(left: 28, top: 4),
+              child: Text('“$comment”', style: theme.textTheme.bodySmall),
+            ),
+        ],
+      ),
+    );
   }
 }
 

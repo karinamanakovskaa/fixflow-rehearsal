@@ -126,20 +126,33 @@ class _JobTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final due = job.slaDueAt;
     return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: ListTile(
         key: Key('job-${job.id}'),
-        title: Text(job.title),
-        subtitle: Text(
-          [
-            '${job.propertyName} · ${job.address}',
-            '${job.categoryName} · ${priorityLabel(job.priority)} priority',
-            if (due != null)
-              'SLA ${slaLabel(job.slaStatus)} · due ${formatDateTime(due, zone)}',
-          ].join('\n'),
+        contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        title: Text(
+          job.title,
+          style: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.w600),
         ),
-        isThreeLine: true,
-        trailing: StatusChip(status: job.status),
+        // The status sits under the text, not as a trailing chip, so a long
+        // title is never squeezed on a narrow phone.
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 4),
+            Text(
+              [
+                '${job.propertyName} · ${job.address}',
+                '${job.categoryName} · ${priorityLabel(job.priority)} priority',
+                if (due != null)
+                  'SLA ${slaLabel(job.slaStatus)} · due ${formatDateTime(due, zone)}',
+              ].join('\n'),
+            ),
+            const SizedBox(height: 8),
+            StatusChip(status: job.status),
+          ],
+        ),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => JobDetailScreen(id: job.id)),
         ),

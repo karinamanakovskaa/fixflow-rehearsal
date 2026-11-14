@@ -115,16 +115,22 @@ class Visit {
     required this.endAt,
     required this.status,
     required this.hasCompletionPhoto,
+    this.customerAnswer,
   });
 
-  factory Visit.fromJson(Json json) => Visit(
-    id: str(json, 'id'),
-    technicianName: strOrNull(json, 'technician_name') ?? '',
-    startAt: time(json, 'start_at'),
-    endAt: time(json, 'end_at'),
-    status: str(json, 'status'),
-    hasCompletionPhoto: boolean(json, 'has_completion_photo'),
-  );
+  factory Visit.fromJson(Json json) {
+    // Older cached entries have no `customer_response`: no answer then.
+    final answer = asJsonOrNull(json['customer_response']);
+    return Visit(
+      id: str(json, 'id'),
+      technicianName: strOrNull(json, 'technician_name') ?? '',
+      startAt: time(json, 'start_at'),
+      endAt: time(json, 'end_at'),
+      status: str(json, 'status'),
+      hasCompletionPhoto: boolean(json, 'has_completion_photo'),
+      customerAnswer: answer == null ? null : VisitAnswer.fromJson(answer),
+    );
+  }
 
   final String id;
   final String technicianName;
@@ -134,6 +140,35 @@ class Visit {
 
   /// Server verdict: a work photo of this visit exists (LIFE-05).
   final bool hasCompletionPhoto;
+
+  /// The customer's answer to this visit (phase 14), null = no answer yet.
+  final VisitAnswer? customerAnswer;
+}
+
+/// The customer confirmed the visit, or cannot attend and asks for another
+/// window (phase 14). The technician only reads it.
+class VisitAnswer {
+  const VisitAnswer({
+    required this.response,
+    this.windowStart,
+    this.windowEnd,
+    this.comment,
+  });
+
+  factory VisitAnswer.fromJson(Json json) => VisitAnswer(
+    response: str(json, 'response'),
+    windowStart: timeOrNull(json, 'window_start_at'),
+    windowEnd: timeOrNull(json, 'window_end_at'),
+    comment: strOrNull(json, 'comment'),
+  );
+
+  /// CONFIRMED or CANNOT_ATTEND.
+  final String response;
+  final DateTime? windowStart;
+  final DateTime? windowEnd;
+  final String? comment;
+
+  bool get confirmed => response == 'CONFIRMED';
 }
 
 class Sla {
