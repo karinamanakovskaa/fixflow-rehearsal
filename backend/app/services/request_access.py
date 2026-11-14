@@ -84,3 +84,18 @@ def active_assignment(
     if lock:
         stmt = stmt.with_for_update()
     return db.scalar(stmt)
+
+
+def last_completed_assignment(db: Session, request: ServiceRequest) -> Assignment | None:
+    """The most recent finished visit (shown on COMPLETED / CLOSED requests, which have no
+    active assignment any more)."""
+    return db.scalar(
+        select(Assignment)
+        .where(
+            Assignment.organization_id == request.organization_id,
+            Assignment.request_id == request.id,
+            Assignment.status == AssignmentStatus.COMPLETED.value,
+        )
+        .order_by(Assignment.end_at.desc(), Assignment.created_at.desc())
+        .limit(1)
+    )

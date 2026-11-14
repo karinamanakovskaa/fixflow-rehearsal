@@ -164,6 +164,12 @@ class RequestDetail(BaseModel):
     preferred_end_at: datetime | None
     duplicate_of: Ref | None
     current_assignment: AssignmentRef | None
+    # The latest COMPLETED visit, given only when there is no active one (finished requests
+    # still show who came and when).
+    last_visit: AssignmentRef | None = None
+    # Dispatcher/admin only: the next working slot in the org calendar (30-minute grid,
+    # weekends and holidays skipped) used as the default start of a new visit.
+    default_visit_start: datetime | None = None
     completed_at: datetime | None
     closed_at: datetime | None
     created_at: datetime

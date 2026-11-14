@@ -6,6 +6,7 @@ before work, an org holiday): the demo dates are relative to the seed moment, so
 must stay valid whatever day a reviewer runs it.
 """
 
+import uuid
 from datetime import UTC, datetime
 from itertools import pairwise
 from zoneinfo import ZoneInfo
@@ -30,6 +31,7 @@ from app.models import (
     InventoryItem,
     MaintenancePlan,
     MaterialUsage,
+    Notification,
     OrganizationMembership,
     Property,
     RequestStatusHistory,
@@ -298,3 +300,47 @@ def test_second_seed_run_changes_nothing(db: Session) -> None:
     assert dict(db.execute(select(InventoryItem.code, InventoryItem.on_hand)).all()) == stock
     assert first["requests_created"] >= 50
     assert again["requests_created"] == 0 and again["pm_requests_created"] == 0
+
+
+# --- demo notifications: the bell is not empty for any demo role -------------------------------
+
+
+def test_every_demo_member_has_notifications(db: Session, client: TestClient) -> None:
+    now = MOMENTS["wednesday-morning"]
+    counts = run_seed(db, now=now)
+    assert counts["notifications_created"] > 0
+    memberships = db.execute(
+        select(OrganizationMembership.user_id, OrganizationMembership.organization_id)
+    ).all()
+    assert len(memberships) == len(seed_data.MEMBERSHIPS)
+    for user_id, org_id in memberships:
+        rows = db.scalars(
+            select(Notification).where(
+                Notification.recipient_user_id == user_id, Notification.organization_id == org_id
+            )
+        ).all()
+        assert len(rows) >= 2, (user_id, org_id)
+        assert any(n.read_at is None for n in rows)
+        # Linked requests belong to the same org.
+        for n in rows:
+            if n.request_id is not None:
+                req = db.get(ServiceRequest, n.request_id)
+                assert req is not None and req.organization_id == org_id
+    # Through the API: tech.a sees unread notifications of org A, and only their own.
+    org_a = seed_uuid("org", seed_data.ORGANIZATIONS[0]["key"])
+    token = login_token(client, "tech.a@demo.fixflow.local", "demo-pass-2026")
+    resp = client.get("/api/v1/notifications", headers=headers(token, org_a))
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["items"]
+    assert len(items) >= 2
+    tech_a = seed_uuid("user", "tech_a")
+    recipients = set(
+        db.scalars(
+            select(Notification.recipient_user_id).where(
+                Notification.id.in_([uuid.UUID(i["id"]) for i in items])
+            )
+        )
+    )
+    assert recipients == {tech_a}
+    # Second run: nothing new.
+    assert run_seed(db, now=now)["notifications_created"] == 0

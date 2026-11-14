@@ -3,7 +3,8 @@
 Sources: status history (creation is its first row, the completion note is part of the
 COMPLETED row), triage audit events, notes, assignments, estimate versions and material
 usage, uploaded files, the customer's rating (feedback).
-A customer does not see internal notes, internal triage events or estimate drafts (COMM-01).
+A customer does not see internal notes, triage reasons, duplicate marks or estimate drafts
+(COMM-01). Priority/category changes are shown to them without the dispatcher's reason.
 """
 
 import uuid
@@ -24,6 +25,7 @@ from app.models import (
     MaterialUsage,
     OrganizationMembership,
     RequestStatusHistory,
+    ServiceCategory,
     ServiceRequest,
     TechnicianProfile,
     User,
@@ -41,6 +43,55 @@ def _names(db: Session, user_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
         return {}
     rows = db.execute(select(User.id, User.full_name).where(User.id.in_(user_ids))).all()
     return {uid: name for uid, name in rows}
+
+
+_PRIORITY_TEXT = {"LOW": "Low", "NORMAL": "Normal", "HIGH": "High"}
+
+
+def _note_summary(kind: str) -> str:
+    """'Note' for a plain note (never 'Note note'), otherwise e.g. 'Blocker note'."""
+    return "Note" if kind == "NOTE" else f"{kind.replace('_', ' ').capitalize()} note"
+
+
+def _category_name(db: Session, ctx: OrgContext, value: Any) -> str:
+    try:
+        category_id = uuid.UUID(str(value))
+    except ValueError:
+        return "?"
+    name = db.scalar(
+        select(ServiceCategory.name).where(
+            ServiceCategory.id == category_id, ServiceCategory.organization_id == ctx.org_id
+        )
+    )
+    return name or "?"
+
+
+def _triage_changes(
+    db: Session, ctx: OrgContext, before: dict[str, Any], after: dict[str, Any]
+) -> list[tuple[str, str, str, str]]:
+    """(kind, label, old, new) for every field a triage changed. The reason is not part of it."""
+    changes: list[tuple[str, str, str, str]] = []
+    old_p, new_p = str(before.get("priority")), str(after.get("priority"))
+    if old_p != new_p:
+        changes.append(
+            (
+                "PRIORITY_CHANGED",
+                "Priority",
+                _PRIORITY_TEXT.get(old_p, old_p),
+                _PRIORITY_TEXT.get(new_p, new_p),
+            )
+        )
+    old_c, new_c = before.get("category_id"), after.get("category_id")
+    if str(old_c) != str(new_c):
+        changes.append(
+            (
+                "CATEGORY_CHANGED",
+                "Category",
+                _category_name(db, ctx, old_c),
+                _category_name(db, ctx, new_c),
+            )
+        )
+    return changes
 
 
 def build_timeline(db: Session, ctx: OrgContext, req: ServiceRequest) -> list[TimelineEntry]:
@@ -67,31 +118,54 @@ def build_timeline(db: Session, ctx: OrgContext, req: ServiceRequest) -> list[Ti
         summary = f"Status {h.from_status} -> {h.to_status}"
         raw.append((h.created_at, "STATUS_CHANGED", h.actor_user_id, summary, details))
 
-    if not is_customer:
-        events = db.scalars(
-            select(AuditEvent)
-            .where(
-                AuditEvent.organization_id == ctx.org_id,
-                AuditEvent.object_type == "service_request",
-                AuditEvent.object_id == str(req.id),
-                AuditEvent.action.in_(TRIAGE_ACTIONS),
-            )
-            .order_by(AuditEvent.created_at)
-        ).all()
-        for e in events:
-            if e.action == "request.triage_updated":
-                kind, summary = "TRIAGE_UPDATED", "Category/priority changed"
-            else:
-                kind, summary = "DUPLICATE_MARKED", "Marked as a duplicate"
-            raw.append(
-                (
-                    e.created_at,
-                    kind,
-                    e.actor_user_id,
-                    summary,
-                    {"before": e.before, "after": e.after},
+    events = db.scalars(
+        select(AuditEvent)
+        .where(
+            AuditEvent.organization_id == ctx.org_id,
+            AuditEvent.object_type == "service_request",
+            AuditEvent.object_id == str(req.id),
+            AuditEvent.action.in_(TRIAGE_ACTIONS),
+        )
+        .order_by(AuditEvent.created_at)
+    ).all()
+    for e in events:
+        if e.action != "request.triage_updated":
+            if not is_customer:
+                raw.append(
+                    (
+                        e.created_at,
+                        "DUPLICATE_MARKED",
+                        e.actor_user_id,
+                        "Marked as a duplicate",
+                        {"before": e.before, "after": e.after},
+                    )
                 )
+            continue
+        changes = _triage_changes(db, ctx, e.before or {}, e.after or {})
+        if is_customer:
+            # The customer sees what changed (the SLA deadline depends on it), never the
+            # dispatcher's internal reason.
+            for kind, label, old, new in changes:
+                raw.append(
+                    (
+                        e.created_at,
+                        kind,
+                        e.actor_user_id,
+                        f"{label} changed: {old} → {new}",
+                        {"from": old, "to": new},
+                    )
+                )
+            continue
+        summary = "; ".join(f"{label} changed: {old} → {new}" for _, label, old, new in changes)
+        raw.append(
+            (
+                e.created_at,
+                "TRIAGE_UPDATED",
+                e.actor_user_id,
+                summary or "Category/priority changed",
+                {"before": e.before, "after": e.after},
             )
+        )
 
     notes_stmt = select(WorkNote).where(
         WorkNote.organization_id == ctx.org_id, WorkNote.request_id == req.id
@@ -104,7 +178,7 @@ def build_timeline(db: Session, ctx: OrgContext, req: ServiceRequest) -> list[Ti
                 n.created_at,
                 "NOTE",
                 n.author_user_id,
-                f"{n.kind.title()} note",
+                _note_summary(n.kind),
                 {"note_id": str(n.id), "visibility": n.visibility, "body": n.body},
             )
         )

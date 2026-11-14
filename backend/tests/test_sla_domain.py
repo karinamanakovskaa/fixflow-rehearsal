@@ -19,6 +19,7 @@ from app.domain.sla import (
     evaluate,
     instant_before,
     instant_of_used,
+    next_working_start,
     replay,
     working_time,
 )
@@ -322,3 +323,56 @@ def test_instant_before_is_the_inverse_of_working_time(hours: int) -> None:
 def test_instant_before_without_working_time_is_none() -> None:
     closed = WorkCalendar.build("Asia/Bishkek", [])
     assert instant_before(closed, bishkek(18, "11:30"), timedelta(hours=1)) is None
+
+
+# --- next_working_start: default start of a new visit (AI assistant) ----------------------
+
+HOUR = timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    ("now", "duration", "expected"),
+    [
+        # Saturday 14.11 13:00 -> Monday 16.11 09:00 (the manual-check bug: "now" on a weekend)
+        (bishkek(14, "13:00"), HOUR, bishkek(16, "09:00")),
+        # Friday 17:50: nothing fits any more -> Monday 09:00
+        (bishkek(13, "17:50"), HOUR, bishkek(16, "09:00")),
+        # Tuesday 10:10 -> rounded up to the 30-minute grid
+        (bishkek(17, "10:10"), HOUR, bishkek(17, "10:30")),
+        # exactly on the grid stays as is
+        (bishkek(17, "11:00"), HOUR, bishkek(17, "11:00")),
+        # a 1-hour visit does not start at 17:30 -> next working day 09:00
+        (bishkek(17, "17:20"), HOUR, bishkek(18, "09:00")),
+        # but a 30-minute one does
+        (bishkek(17, "17:20"), timedelta(minutes=30), bishkek(17, "17:30")),
+        # before opening time -> 09:00 the same day
+        (bishkek(18, "06:15"), HOUR, bishkek(18, "09:00")),
+    ],
+)
+def test_next_working_start(now: datetime, duration: timedelta, expected: datetime) -> None:
+    assert next_working_start(CAL, now, duration) == expected
+
+
+def test_next_working_start_skips_holidays() -> None:
+    cal = WorkCalendar.build(
+        "Asia/Bishkek", [(d, time(9), time(18)) for d in range(5)], [date(2026, 11, 20)]
+    )
+    # Thursday 19.11 after hours; Friday 20.11 is a holiday -> Monday 23.11 09:00
+    assert next_working_start(cal, bishkek(19, "18:30"), HOUR) == bishkek(23, "09:00")
+
+
+def test_next_working_start_falls_back_when_the_visit_is_longer_than_a_day() -> None:
+    # 12 hours never fit into 09-18: the first aligned working instant is returned
+    assert next_working_start(CAL, bishkek(17, "10:10"), timedelta(hours=12)) == bishkek(
+        17, "10:30"
+    )
+
+
+def test_next_working_start_without_working_time_is_none() -> None:
+    closed = WorkCalendar.build("Asia/Bishkek", [])
+    assert next_working_start(closed, bishkek(17, "10:00"), HOUR) is None
+
+
+def test_next_working_start_needs_an_aware_now() -> None:
+    with pytest.raises(ValueError):
+        next_working_start(CAL, datetime(2026, 11, 17, 10), HOUR)

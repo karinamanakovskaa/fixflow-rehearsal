@@ -5,11 +5,12 @@ deterministic uuid5 id and is inserted with ON CONFLICT DO NOTHING (or skipped w
 already exists), so a second run changes nothing.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
 from app.seeding.base import SeedRefs, seed_reference_data, seed_uuid
+from app.seeding.notifications import seed_notifications
 from app.seeding.requests import seed_requests
 
 __all__ = ["SeedRefs", "run_seed", "seed_uuid"]
@@ -22,5 +23,6 @@ def run_seed(db: Session, now: datetime | None = None) -> dict[str, int]:
     """
     refs, counts = seed_reference_data(db)
     counts.update(seed_requests(db, refs, now=now))
+    counts["notifications_created"] = seed_notifications(db, refs, now or datetime.now(UTC))
     db.commit()
     return counts

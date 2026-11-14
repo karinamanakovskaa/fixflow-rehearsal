@@ -3,6 +3,7 @@ dispatcher triage (REQ-03). Status changes live in `services/lifecycle.py`.
 """
 
 import uuid
+from datetime import datetime, timedelta
 
 from sqlalchemy import Select, String, and_, case, cast, exists, select
 from sqlalchemy.orm import Session
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.context import OrgContext
 from app.core.errors import ApiError
 from app.domain import lifecycle
+from app.domain.sla import next_working_start
 from app.models import (
     Asset,
     Assignment,
@@ -30,7 +32,12 @@ from app.services.audit import record_audit
 from app.services.common import audit, count_and_page, escape_like, get_in_org, utcnow
 from app.services.feedback import feedback_of, feedback_out
 from app.services.lifecycle import allowed_actions
-from app.services.request_access import active_assignment, get_visible_request, visible_requests
+from app.services.request_access import (
+    active_assignment,
+    get_visible_request,
+    last_completed_assignment,
+    visible_requests,
+)
 from app.services.timeline import build_timeline
 
 MAX_DUPLICATE_CHAIN = 100
@@ -372,6 +379,7 @@ def request_detail(db: Session, ctx: OrgContext, req: ServiceRequest) -> s.Reque
     if category is None or prop is None:  # composite FKs guarantee both exist
         raise ApiError(404, "REQUEST_NOT_FOUND", "Service request not found")
     assignment = active_assignment(db, req)
+    is_staff = ctx.role in (Role.DISPATCHER, Role.ADMIN)
     return s.RequestDetail(
         id=req.id,
         organization=s.Ref(id=ctx.org.id, name=ctx.org.name),
@@ -398,7 +406,15 @@ def request_detail(db: Session, ctx: OrgContext, req: ServiceRequest) -> s.Reque
             else None
         ),
         current_assignment=_assignment_ref(db, assignment),
-        sla=sla.sla_out(db, req, staff_view=ctx.role in (Role.DISPATCHER, Role.ADMIN)),
+        last_visit=(
+            _assignment_ref(db, last_completed_assignment(db, req)) if assignment is None else None
+        ),
+        default_visit_start=(
+            _default_visit_start(db, ctx, req, category)
+            if is_staff and not lifecycle.is_final(req.status)
+            else None
+        ),
+        sla=sla.sla_out(db, req, staff_view=is_staff),
         completed_at=req.completed_at,
         closed_at=req.closed_at,
         created_at=req.created_at,
@@ -408,6 +424,15 @@ def request_detail(db: Session, ctx: OrgContext, req: ServiceRequest) -> s.Reque
         allowed_actions=allowed_actions(db, ctx, req, assignment),
         timeline=build_timeline(db, ctx, req),
     )
+
+
+def _default_visit_start(
+    db: Session, ctx: OrgContext, req: ServiceRequest, category: ServiceCategory
+) -> datetime | None:
+    """Next working slot (org calendar, 30-minute grid) for the dispatcher's assign form."""
+    calendar = sla.load_calendar(db, req.organization_id)
+    duration = timedelta(minutes=category.default_duration_minutes)
+    return next_working_start(calendar, utcnow(), duration)
 
 
 def _can_see(db: Session, ctx: OrgContext, request_id: uuid.UUID) -> bool:

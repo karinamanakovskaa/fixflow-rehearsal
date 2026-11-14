@@ -166,6 +166,45 @@ def instant_before(cal: WorkCalendar, end: datetime, amount: timedelta) -> datet
     return None
 
 
+# How many working intervals `next_working_start` looks at before it gives up on finding
+# one long enough for the whole visit (about four months of Mon-Fri days).
+NEXT_START_MAX_PIECES = 90
+
+
+def next_working_start(
+    cal: WorkCalendar, now: datetime, duration: timedelta, step_minutes: int = 30
+) -> datetime | None:
+    """Default start of a new visit (SCHED-03 UX): the first instant `>= now` that lies in
+    working time of the org calendar (weekends and holidays skipped), is a multiple of
+    `step_minutes` in local wall-clock time and leaves room for the whole `duration` inside
+    the same working interval. If no interval is long enough, the first aligned working
+    instant is returned. None only for a calendar without working time.
+    """
+    _require_aware(now)
+    if step_minutes <= 0 or 1440 % step_minutes:
+        raise ValueError("step_minutes must divide a day")
+    zone = cal.zone
+    fallback: datetime | None = None
+    for index, (piece_start, piece_end) in enumerate(working_pieces(cal, now)):
+        if index >= NEXT_START_MAX_PIECES:
+            break
+        local = piece_start.astimezone(zone)
+        minutes = local.hour * 60 + local.minute + (1 if local.second or local.microsecond else 0)
+        aligned = -(-minutes // step_minutes) * step_minutes
+        if aligned >= 1440:
+            continue
+        candidate = datetime.combine(
+            local.date(), time(aligned // 60, aligned % 60), tzinfo=zone
+        ).astimezone(UTC)
+        if candidate >= piece_end:
+            continue
+        if candidate + duration <= piece_end:
+            return candidate
+        if fallback is None:
+            fallback = candidate
+    return fallback
+
+
 # --- events -----------------------------------------------------------------------------
 
 
