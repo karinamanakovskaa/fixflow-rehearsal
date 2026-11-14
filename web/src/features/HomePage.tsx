@@ -1,13 +1,14 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
 import { Card, CardTitle } from "@/components/ui/card";
+import { isStaff } from "@/features/dispatcher/common";
+import { Overview } from "@/features/dispatcher/Overview";
 import { useSession } from "@/providers/session";
 
-/** Start page by role: customers go to their requests; staff workspaces come in phases 9-10. */
+/** Start page by role: customers go to their requests, staff see the overview (WEB-03). */
 export function HomePage() {
   const { membership } = useSession();
   const router = useRouter();
@@ -18,16 +19,14 @@ export function HomePage() {
   }, [isCustomer, router]);
 
   if (!membership || isCustomer) return null;
+  if (isStaff(membership.role)) return <Overview />;
   return (
     <Card>
       <CardTitle>{membership.organization_name}</CardTitle>
-      <p className="mb-3 text-sm">
-        You are signed in as <strong>{membership.role.toLowerCase()}</strong>. The dispatcher and
-        admin workspaces are not part of this build yet; technicians use the Android app.
+      <p className="text-sm">
+        You are signed in as a technician. Technicians work in the FixFlow Android app: your visits,
+        notes, photos and materials are there.
       </p>
-      <Link href="/requests" className="text-primary underline underline-offset-4">
-        Open the request list
-      </Link>
     </Card>
   );
 }

@@ -29,6 +29,8 @@ interface RequestActionsProps {
   isCustomer: boolean;
   onTransition: (input: TransitionInput) => Promise<unknown>;
   onRate: (input: RatingInput) => Promise<unknown>;
+  /** Targets offered elsewhere on the page (e.g. "Remove assignment" in the visit panel). */
+  hiddenTargets?: readonly RequestStatus[];
 }
 
 interface Spec {
@@ -78,6 +80,14 @@ function specFor(a: AllowedAction, isCustomer: boolean): Spec | null {
         variant: "default",
         withRating: isCustomer,
       };
+    case "TRIAGED":
+      return {
+        ...base,
+        label: "Mark as triaged",
+        title: "Mark the request as triaged?",
+        description: "The request is checked and ready to be scheduled.",
+        variant: "outline",
+      };
     case "REOPENED":
       return {
         ...base,
@@ -101,8 +111,9 @@ function specFor(a: AllowedAction, isCustomer: boolean): Spec | null {
  * LIFE-09: only the actions the server offers in `allowed_actions` are shown; the server
  * checks each of them again when it is sent.
  */
-export function RequestActions({ allowedActions, isCustomer, onTransition, onRate }: RequestActionsProps) {
+export function RequestActions({ allowedActions, isCustomer, onTransition, onRate, hiddenTargets = [] }: RequestActionsProps) {
   const specs = allowedActions
+    .filter((a) => !(a.action === "transition" && a.to_status && hiddenTargets.includes(a.to_status)))
     .map((a) => specFor(a, isCustomer))
     .filter((s): s is Spec => s !== null);
   const [openKey, setOpenKey] = useState<string | null>(null);

@@ -562,3 +562,45 @@ Phase 7 seeded 15 overdue open requests, which made every list look on fire. Onl
 times of 10 scenarios were moved (2 in-progress requests also became NORMAL instead of HIGH, since
 a HIGH request that was started two working days ago is always past its 8-hour budget). Now 5 are
 overdue and escalated: two SUBMITTED HIGH ones, one TRIAGED, two HIGH rework requests.
+
+## Web: dispatcher workspace (phase 9)
+
+### Admins use the dispatcher workspace for now
+Dispatchers and admins get the same workspace (overview, requests, schedule, overdue queue,
+properties). The admin screens (WEB-04) come in phase 10. Technicians see a pointer to the
+Android app; the server rejects their staff calls anyway (403).
+
+### List state lives in the URL
+Search, every filter, the sort and the page of the staff request list are URL query parameters
+(`q`, `status` repeated, `sla_status` repeated, `priority`, `category_id`, `property_id`,
+`technician_id`, `sort`, `offset`). A reload, the back button or a shared link shows the same list;
+changing a filter returns to the first page. The staff list sorts by the nearest SLA deadline by
+default (paused clocks last, as the API does). The schedule keeps `date` and `view` in the URL
+the same way.
+
+### Technician names for the filter come from the schedule
+`/admin/technicians` is for admins only. The filter needs only ids and names, and
+`GET /schedule?view=week` already returns every technician of the org to dispatchers, so the web
+reads the names from there instead of opening the admin endpoint to dispatchers.
+
+### Assigning: the server's candidate check is the only check
+The visit form suggests a slot (the current visit, else the customer's preferred start if it is
+ahead, else the next full hour in the org time zone) and the category's default length. The
+candidate list shows the server's verdict per technician (skills, availability, load, reasons);
+only eligible technicians get a button. Every command carries an `Idempotency-Key`. If the slot
+was taken meanwhile, the server answers 409 (`ASSIGNMENT_CONFLICT` / `ASSIGNMENT_REJECTED`): the
+page shows a plain message with the server's reasons, reloads the candidates and the request, and
+uses a new key for the next attempt. Rescheduling requires a reason. "Remove assignment" is the
+transition back to TRIAGED that the server offers in `allowed_actions` (with its reason rule); it
+is shown in the visit panel instead of a second generic "Mark as triaged" button.
+
+### Money typed in som, computed by the server
+Prices in the estimate form are typed in som ("1500", "1 500,50"). The browser converts the text
+to integer tyiyn by reading digits (no floats; more than 2 decimals is a validation error). The
+form shows no totals of its own: after saving, every amount comes from the server's `*_display`
+fields. A new version copies the current sent version (including stock item links) into a draft.
+
+### Properties without an owner
+Dispatchers create and edit properties and equipment. Linking a property to a customer needs the
+member list, which is an admin screen (phase 10); until then the property page says whether a
+customer is linked.

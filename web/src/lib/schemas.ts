@@ -4,6 +4,8 @@
  */
 import { z } from "zod";
 
+import { parseSomToTyiyn } from "./money";
+
 export const TITLE_MIN = 5;
 export const TITLE_MAX = 120;
 export const DESCRIPTION_MIN = 20;
@@ -90,3 +92,60 @@ export const ratingSchema = z.object({
   rating: z.number().int().min(1, "Choose 1 to 5 stars").max(5),
   comment: z.string().trim().max(COMMENT_MAX, `At most ${COMMENT_MAX} characters`),
 });
+
+// --- Dispatcher workspace (phase 9) ---
+
+const somAmount = (label: string) =>
+  z
+    .string()
+    .trim()
+    .min(1, `Enter the ${label}`)
+    .refine((v) => parseSomToTyiyn(v) !== null, "Use som with at most 2 decimals, e.g. 1500 or 1500.50");
+
+const wholeNumber = (min: number, max: number, message: string) =>
+  z
+    .string()
+    .trim()
+    .regex(/^\d{1,7}$/, message)
+    .refine((v) => Number(v) >= min && Number(v) <= max, message);
+
+/** EST-01: labor minutes, hourly rate, material lines; prices are typed in som. */
+export const estimateFormSchema = z.object({
+  labor_minutes: wholeNumber(0, 100_000, "Whole minutes from 0 to 100000"),
+  labor_rate: somAmount("hourly rate"),
+  lines: z
+    .array(
+      z.object({
+        /** Kept from the copied version: a line can point at a stock item (EST-01). */
+        inventory_item_id: z.string().nullable(),
+        description: z.string().trim().min(1, "Describe the item").max(200, "At most 200 characters"),
+        quantity: wholeNumber(1, 1_000_000, "A whole number from 1"),
+        unit_price: somAmount("price"),
+      }),
+    )
+    .max(100, "At most 100 lines"),
+});
+export type EstimateFormValues = z.infer<typeof estimateFormSchema>;
+
+export const propertyFormSchema = z.object({
+  name: z.string().trim().min(1, "Enter a name").max(200, "At most 200 characters"),
+  address: z.string().trim().min(1, "Enter the address").max(500, "At most 500 characters"),
+  access_instructions: z.string().trim().max(2000, "At most 2000 characters"),
+});
+export type PropertyFormValues = z.infer<typeof propertyFormSchema>;
+
+export const assetFormSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(1, "Enter a code")
+    .max(64, "At most 64 characters")
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._\-/]*$/, "Letters, digits and . _ - / only, starting with a letter or digit"),
+  name: z.string().trim().min(1, "Enter a name").max(200, "At most 200 characters"),
+  asset_type: z.string().trim().min(1, "Enter a type").max(80, "At most 80 characters"),
+  serial_number: z.string().trim().max(120, "At most 120 characters"),
+  installed_on: z.string(),
+  status: z.enum(["ACTIVE", "OUT_OF_SERVICE"]),
+  notes: z.string().trim().max(5000, "At most 5000 characters"),
+});
+export type AssetFormValues = z.infer<typeof assetFormSchema>;

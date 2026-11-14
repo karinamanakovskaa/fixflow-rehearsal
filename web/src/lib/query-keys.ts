@@ -12,8 +12,25 @@ export const queryKeys = {
   request: (orgId: string, id: string) => ["org", orgId, "requests", "detail", id] as const,
   estimates: (orgId: string, id: string) => ["org", orgId, "requests", "detail", id, "estimates"] as const,
   notes: (orgId: string, id: string) => ["org", orgId, "requests", "detail", id, "notes"] as const,
+  /** Candidates depend on the request state and on every other visit: live events refresh them. */
+  candidatesAll: (orgId: string) => ["org", orgId, "candidates"] as const,
+  candidates: (orgId: string, requestId: string, slot: Record<string, unknown>) =>
+    ["org", orgId, "candidates", requestId, slot] as const,
+  schedules: (orgId: string) => ["org", orgId, "schedule"] as const,
+  schedule: (orgId: string, params: Record<string, unknown>) => ["org", orgId, "schedule", params] as const,
+  overdue: (orgId: string, params: Record<string, unknown>) => ["org", orgId, "overdue", params] as const,
+  overdueAll: (orgId: string) => ["org", orgId, "overdue"] as const,
   notifications: (orgId: string) => ["org", orgId, "notifications"] as const,
   properties: (orgId: string) => ["org", orgId, "properties"] as const,
+  propertyList: (orgId: string, params: Record<string, unknown>) =>
+    ["org", orgId, "properties", "list", params] as const,
+  property: (orgId: string, id: string) => ["org", orgId, "properties", "detail", id] as const,
+  /** All asset data of the org (lists by property, asset pages, history). */
+  assetsAll: (orgId: string) => ["org", orgId, "assets"] as const,
   assets: (orgId: string, propertyId: string) => ["org", orgId, "assets", propertyId] as const,
+  asset: (orgId: string, id: string) => ["org", orgId, "assets", "detail", id] as const,
+  assetHistory: (orgId: string, id: string, params: Record<string, unknown>) =>
+    ["org", orgId, "assets", "detail", id, "history", params] as const,
   categories: (orgId: string) => ["org", orgId, "categories"] as const,
+  technicianOptions: (orgId: string) => ["org", orgId, "schedule", "technician-options"] as const,
 };

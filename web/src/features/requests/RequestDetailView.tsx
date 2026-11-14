@@ -13,7 +13,11 @@ import { ApiError, apiFetch, fileUrl } from "@/lib/api";
 import { messageFor } from "@/lib/errors";
 import { formatDateTime, formatTimeRange, formatWorkingDuration, STATUS_LABELS } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
-import type { RequestDetail, TimelineEntry } from "@/lib/types";
+import { AssignmentPanel } from "@/features/dispatcher/AssignmentPanel";
+import { invalidateRequestViews, isStaff } from "@/features/dispatcher/common";
+import { StaffEstimates } from "@/features/dispatcher/StaffEstimates";
+import { TriagePanel } from "@/features/dispatcher/TriagePanel";
+import type { Category, Page, RequestDetail, TimelineEntry } from "@/lib/types";
 import { useSession } from "@/providers/session";
 
 import { EstimatePanel } from "./EstimatePanel";
@@ -34,6 +38,13 @@ export function RequestDetailView() {
     queryKey: key,
     queryFn: ({ signal }) => apiFetch<RequestDetail>(`/requests/${id}`, { orgId, signal }),
     enabled: Boolean(orgId && id),
+  });
+  const staff = isStaff(membership?.role);
+  // Default visit length of the category (for the assignment form).
+  const categories = useQuery({
+    queryKey: queryKeys.categories(orgId ?? ""),
+    queryFn: ({ signal }) => apiFetch<Page<Category>>("/categories", { orgId, signal, query: { limit: 100 } }),
+    enabled: Boolean(orgId) && staff,
   });
 
   if (isPending) {
@@ -62,7 +73,8 @@ export function RequestDetailView() {
 
   const afterChange = (fresh: RequestDetail) => {
     queryClient.setQueryData(key, fresh);
-    void queryClient.invalidateQueries({ queryKey: queryKeys.requests(orgId ?? "") });
+    if (staff && orgId) invalidateRequestViews(queryClient, orgId);
+    else void queryClient.invalidateQueries({ queryKey: queryKeys.requests(orgId ?? "") });
   };
   const onTransition = async (input: TransitionInput) => {
     try {
@@ -115,7 +127,38 @@ export function RequestDetailView() {
         isCustomer={isCustomer}
         onTransition={onTransition}
         onRate={onRate}
+        hiddenTargets={staff && visit ? ["TRIAGED"] : []}
       />
+
+      {staff && orgId ? (
+        <>
+          <TriagePanel
+            orgId={orgId}
+            request={req}
+            canTriage={can("triage")}
+            canMarkDuplicate={can("mark_duplicate")}
+            canAddNote={can("add_triage_note")}
+            onChanged={afterChange}
+          />
+          {can("assign") || can("reschedule") ? (
+            <AssignmentPanel
+              key={`${req.status}-${visit?.id ?? "none"}`}
+              orgId={orgId}
+              request={req}
+              timeZone={timeZone}
+              mode={can("assign") ? "assign" : "reschedule"}
+              unassignAction={
+                visit
+                  ? (req.allowed_actions.find((a) => a.action === "transition" && a.to_status === "TRIAGED") ?? null)
+                  : null
+              }
+              defaultDurationMinutes={categories.data?.items.find((c) => c.id === req.category.id)?.default_duration_minutes ?? 60}
+              onChanged={afterChange}
+              onUnassign={(reason) => onTransition({ to_status: "TRIAGED", reason })}
+            />
+          ) : null}
+        </>
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="flex flex-col gap-4 lg:col-span-2">
@@ -125,10 +168,32 @@ export function RequestDetailView() {
             <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">
               <dt className="text-muted-foreground">Property</dt>
               <dd>
-                {req.property.name}, {req.property.address}
+                {staff ? (
+                  <Link href={`/properties/${req.property.id}`} className="text-primary underline underline-offset-4">
+                    {req.property.name}
+                  </Link>
+                ) : (
+                  req.property.name
+                )}
+                , {req.property.address}
+                {staff && req.property.access_instructions ? (
+                  <span className="block text-xs text-muted-foreground">Access: {req.property.access_instructions}</span>
+                ) : null}
               </dd>
               <dt className="text-muted-foreground">Equipment</dt>
-              <dd>{req.asset ? `${req.asset.name} (${req.asset.code})` : "—"}</dd>
+              <dd>
+                {req.asset ? (
+                  staff ? (
+                    <Link href={`/assets/${req.asset.id}`} className="text-primary underline underline-offset-4">
+                      {req.asset.name} ({req.asset.code})
+                    </Link>
+                  ) : (
+                    `${req.asset.name} (${req.asset.code})`
+                  )
+                ) : (
+                  "—"
+                )}
+              </dd>
               <dt className="text-muted-foreground">Category</dt>
               <dd>{req.category.name}</dd>
               <dt className="text-muted-foreground">Preferred time</dt>
@@ -158,7 +223,7 @@ export function RequestDetailView() {
               ) : null}
               {req.feedback ? (
                 <>
-                  <dt className="text-muted-foreground">Your rating</dt>
+                  <dt className="text-muted-foreground">{staff ? "Customer rating" : "Your rating"}</dt>
                   <dd>
                     {req.feedback.rating} of 5{req.feedback.comment ? ` — “${req.feedback.comment}”` : ""}
                   </dd>
@@ -191,7 +256,8 @@ export function RequestDetailView() {
             </Card>
           ) : null}
 
-          {orgId ? (
+          {orgId && staff ? <StaffEstimates orgId={orgId} request={req} timeZone={timeZone} /> : null}
+          {orgId && !staff ? (
             <EstimatePanel orgId={orgId} requestId={req.id} canDecide={can("decide_estimate")} timeZone={timeZone} />
           ) : null}
 

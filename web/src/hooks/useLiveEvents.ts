@@ -14,7 +14,9 @@ const RECONNECT_MS = 10_000;
  * Live updates (WEB-08, API-06): one EventSource per selected org. Events are only hints;
  * the client refetches the canonical state through TanStack Query:
  * - `ready` / `resync` (also after every reconnect) -> refetch everything of this org;
- * - `request.changed`, `note.created`, `file.added` -> request lists and details;
+ * - `request.changed` -> request lists and details, schedules, overdue queue, candidates,
+ *   asset pages;
+ * - `note.created`, `file.added` -> request lists and details;
  * - `notification.created` -> the bell;
  * - `session_ended` -> stop and ask to sign in again.
  */
@@ -41,6 +43,19 @@ export function useLiveEvents(orgId: string | null, enabled: boolean): LiveState
     const refetchRequests = () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.requests(orgId) });
     };
+    // A changed request can move a visit, free a technician or leave the overdue queue,
+    // and asset pages list open work: refresh those views too (dispatcher workspace).
+    const refetchRequestViews = () => {
+      refetchRequests();
+      for (const key of [
+        queryKeys.schedules(orgId),
+        queryKeys.overdueAll(orgId),
+        queryKeys.candidatesAll(orgId),
+        queryKeys.assetsAll(orgId),
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
+    };
     const refetchNotifications = () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.notifications(orgId) });
     };
@@ -52,7 +67,7 @@ export function useLiveEvents(orgId: string | null, enabled: boolean): LiveState
 
     source.addEventListener("ready", refetchAll);
     source.addEventListener("resync", refetchAll);
-    source.addEventListener("request.changed", refetchRequests);
+    source.addEventListener("request.changed", refetchRequestViews);
     source.addEventListener("note.created", refetchRequests);
     source.addEventListener("file.added", refetchRequests);
     source.addEventListener("notification.created", refetchNotifications);

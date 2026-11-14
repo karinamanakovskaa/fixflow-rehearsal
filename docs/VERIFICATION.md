@@ -717,3 +717,64 @@ Open http://localhost:3000 (password of every demo user: `demo-pass-2026`).
    no requests of the first org visible.
 8. Keyboard only (Tab / Shift+Tab / Enter / Space / arrows on stars): focus is always visible;
    window 375 px wide: no horizontal scrolling.
+
+## Phase 9 — web dispatcher workspace (2026-11-14)
+
+### Automated checks (real output, shortened)
+
+```
+$ cd web && bun run lint
+$ eslint . --max-warnings=0
+(no findings)
+
+$ bun run typecheck
+$ next typegen && tsc --noEmit
+✓ Types generated successfully
+
+$ bun run test:ci
+ Test Files  14 passed (14)
+      Tests  65 passed (65)
+
+$ bun run build
+✓ Compiled successfully
+Route (app): / · /assets/[id] · /login · /overdue · /properties · /properties/[id] ·
+             /requests · /requests/[id] · /requests/new · /schedule
+```
+
+New tests: `StaffRequestList.test.tsx` (URL → API query, filter/search/reset/pager → URL,
+default sort by SLA deadline), `AssignmentPanel.test.tsx` (candidates of the suggested slot,
+rejection reasons, 409 message + reloaded candidates + Idempotency-Key, reschedule needs a
+reason), `RefreshAfterMutation.test.tsx` (triage on the request page → the mounted list refetches
+and shows the new priority), `ScheduleView.test.tsx` (week from the URL, conflicts/time off as text,
+navigation), `StaffEstimates.test.tsx` (som → integer tyiyn, 3 decimals refused),
+`AssetPage.test.tsx`, `money.test.ts`, `AppHeader.test.tsx`.
+
+### API shapes against the running stack
+
+Signed in as `dispatcher.a` with curl: `GET /requests?status=TRIAGED&sort=sla_due_at`,
+`GET /schedule?date=2026-11-16&view=week`, `GET /sla/overdue`, `GET /requests/{id}/candidates?
+start_at&end_at` and `GET /requests/{id}` (allowed_actions `assign`, `triage`, `mark_duplicate`,
+`add_triage_note`) answered with exactly the fields the web types expect.
+
+### Manual browser check (to do by the project owner)
+
+Rebuild first: `docker compose up --build -d web`. Sign in as `dispatcher.a@demo.fixflow.local`
+(`demo-pass-2026`).
+
+1. Overview: counts; "SLA overdue" opens the list with the filters set in the address bar.
+2. Requests: search "Chui", set Status / SLA / Technician / Sort, go to page 2, press F5 → the
+   same list and filters; "Reset filters" clears the address.
+3. "Corridor lights flicker on the second floor": change priority with a reason → toast, the
+   History shows it, the list shows the new priority without a reload. Add an internal note.
+4. Same request: visit panel → candidates with reasons; pick Timur in the preferred window →
+   red message "just booked…", Timur now "Not available" with the reason. Choose another time or
+   technician → Assigned.
+5. A SCHEDULED request: "Move here" without a reason → error; with a reason → moved. "Remove
+   assignment" → confirm → back to Triaged.
+6. Schedule: Day and Week, previous/next; a visit on a time-off day shows "Conflict: Time off".
+7. Estimates on a triaged request: Create estimate (rate `1500`, one line `2 × 12.345` → error,
+   `2 × 1250` → saved), Send to the customer, New version, Withdraw with a reason.
+8. Properties → a property → Add equipment (a used code → error at the field) → the equipment
+   page with open work, last service, next plan, status change, history.
+9. Overdue: the queue with escalation times. Narrow window (375 px): no page-wide horizontal
+   scroll (the schedule scrolls inside its card).

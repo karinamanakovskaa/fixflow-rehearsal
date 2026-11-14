@@ -25,10 +25,29 @@ export function navFor(role: Role): NavItem[] {
       { href: "/requests/new", label: "New request" },
     ];
   }
+  if (role === "TECHNICIAN") {
+    // Technicians work in the Android app; the web shows them a pointer to it.
+    return [{ href: "/", label: "Start" }];
+  }
+  // Dispatcher and admin (the admin screens come in phase 10).
   return [
-    { href: "/", label: "Workspace" },
+    { href: "/", label: "Overview" },
     { href: "/requests", label: "Requests" },
+    { href: "/schedule", label: "Schedule" },
+    { href: "/overdue", label: "Overdue" },
+    { href: "/properties", label: "Properties" },
   ];
+}
+
+/** The nav item of the current page: the longest href that is the path or its parent. */
+export function activeNavHref(items: NavItem[], pathname: string): string | null {
+  const matches = items
+    .map((i) => i.href)
+    .filter((href) => pathname === href || (href !== "/" && pathname.startsWith(`${href}/`)));
+  // `/requests/new` has its own item for customers; a request page belongs to "Requests".
+  matches.sort((a, b) => b.length - a.length);
+  if (pathname.startsWith("/assets/")) return items.some((i) => i.href === "/properties") ? "/properties" : null;
+  return matches[0] ?? null;
 }
 
 const LIVE_TEXT: Record<LiveState, string> = {
@@ -43,8 +62,8 @@ export function AppHeader({ live }: { live: LiveState }) {
   const pathname = usePathname();
   if (!me || !membership) return null;
   const items = navFor(membership.role);
-  const isActive = (href: string) =>
-    href === "/" ? pathname === "/" : pathname === href || (href !== "/requests" && pathname.startsWith(href));
+  const active = activeNavHref(items, pathname);
+  const isActive = (href: string) => href === active;
 
   return (
     <header className="border-b bg-card">

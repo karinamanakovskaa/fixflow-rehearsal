@@ -195,6 +195,7 @@ export interface Estimate {
   status: EstimateStatus;
   supersedes_id: string | null;
   labor_minutes: number;
+  labor_rate_tyiyn_per_hour: number;
   labor_rate_display: string;
   labor_total_display: string;
   materials_total_display: string;
@@ -257,4 +258,138 @@ export interface Category {
   name: string;
   description: string;
   default_duration_minutes: number;
+}
+
+export type AssetStatus = "ACTIVE" | "OUT_OF_SERVICE" | "RETIRED";
+
+export interface PropertyOut extends Property {
+  customer_membership_id: string | null;
+  created_at: string;
+}
+
+export interface AssetOut extends Asset {
+  serial_number: string | null;
+  installed_on: string | null;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RequestBrief {
+  id: string;
+  title: string;
+  status: RequestStatus;
+  priority: Priority;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface AssetDetail extends AssetOut {
+  property: PropertyOut;
+  open_requests: RequestBrief[];
+  last_completed: RequestBrief | null;
+  next_planned: { plan_id: string; title: string; date: string } | null;
+}
+
+export interface AssetHistoryEntry {
+  id: string;
+  occurred_at: string;
+  event_type: string;
+  summary: string;
+  request_id: string | null;
+  request_title: string | null;
+  actor_user_id: string | null;
+  actor_name: string | null;
+}
+
+/** Why a technician cannot take a visit (same codes as the assignment error). */
+export interface Rejection {
+  code: string;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+export interface Candidate {
+  technician_id: string;
+  full_name: string;
+  is_active: boolean;
+  skill_names: string[];
+  missing_skills: string[];
+  time_checked: boolean;
+  eligible: boolean;
+  rejections: Rejection[];
+  load: { day: string; visits_day: number; minutes_day: number; visits_week: number; minutes_week: number };
+}
+
+export interface ScheduleWindow {
+  day: string;
+  start_at: string;
+  end_at: string;
+}
+
+export interface TimeOff {
+  id: string;
+  technician_id: string;
+  start_at: string;
+  end_at: string;
+  reason: string;
+}
+
+export type ScheduleConflict = "OUTSIDE_AVAILABILITY" | "TIME_OFF" | "TECHNICIAN_INACTIVE" | "OVERLAP";
+
+export interface ScheduleAssignment {
+  id: string;
+  request_id: string;
+  request_title: string;
+  request_status: RequestStatus;
+  status: string;
+  is_active: boolean;
+  start_at: string;
+  end_at: string;
+  timezone: string;
+  conflicts: string[];
+}
+
+export interface TechnicianSchedule {
+  technician_id: string;
+  full_name: string;
+  is_active: boolean;
+  availability: ScheduleWindow[];
+  time_off: TimeOff[];
+  assignments: ScheduleAssignment[];
+  has_conflicts: boolean;
+}
+
+export interface ScheduleOut {
+  view: "day" | "week";
+  timezone: string;
+  days: string[];
+  start_at: string;
+  end_at: string;
+  technicians: TechnicianSchedule[];
+}
+
+export interface OverdueItem {
+  id: string;
+  title: string;
+  status: RequestStatus;
+  priority: Priority;
+  property_name: string;
+  technician_name: string | null;
+  due_at: string;
+  paused: boolean;
+  escalated_at: string | null;
+}
+
+export interface EstimateLineIn {
+  inventory_item_id?: string | null;
+  description: string;
+  quantity: number;
+  unit_price_tyiyn: number;
+}
+
+export interface EstimateIn {
+  labor_minutes: number;
+  labor_rate_tyiyn_per_hour: number;
+  lines: EstimateLineIn[];
 }

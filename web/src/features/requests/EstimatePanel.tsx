@@ -203,7 +203,7 @@ export function EstimatePanel({ orgId, requestId, canDecide, timeZone }: Props) 
   );
 }
 
-function EstimateTable({ estimate }: { estimate: Estimate }) {
+export function EstimateTable({ estimate }: { estimate: Estimate }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
