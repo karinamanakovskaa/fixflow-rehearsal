@@ -16,6 +16,12 @@ export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const NOTE_MAX = 5000;
 export const REASON_MIN = 3;
 export const REASON_MAX = 1000;
+
+/** A complete wall-clock date-time from `DateTimeField` ("2026-11-25T09:30"); while the
+ *  typed text is incomplete or invalid the field holds that text, which fails here. */
+export const LOCAL_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+export const LOCAL_DATE_TIME_OR_EMPTY = /^$|^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+export const LOCAL_DATE_TIME_MESSAGE = "Enter a valid date (dd.mm.yy) and time (HH:MM)";
 export const COMMENT_MAX = 1000;
 
 /** Problem with one chosen photo, or null if it may be uploaded. */
@@ -43,8 +49,8 @@ export const newRequestSchema = z
     category_id: z.string().min(1, "Choose a category"),
     asset_id: z.string(),
     priority: z.enum(["LOW", "NORMAL", "HIGH"]),
-    preferred_start_at: z.string(),
-    preferred_end_at: z.string(),
+    preferred_start_at: z.string().regex(LOCAL_DATE_TIME_OR_EMPTY, LOCAL_DATE_TIME_MESSAGE),
+    preferred_end_at: z.string().regex(LOCAL_DATE_TIME_OR_EMPTY, LOCAL_DATE_TIME_MESSAGE),
     photos: z
       .array(z.instanceof(File))
       .max(MAX_REQUEST_PHOTOS, `At most ${MAX_REQUEST_PHOTOS} photos`)

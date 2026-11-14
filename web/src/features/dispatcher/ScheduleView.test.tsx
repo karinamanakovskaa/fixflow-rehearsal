@@ -80,7 +80,7 @@ describe("ScheduleView (SCHED-07)", () => {
     expect(screen.getByText(/Time off: Vacation/)).toBeInTheDocument();
     expect(screen.getByText("Disabled")).toBeInTheDocument();
     expect(screen.getByText("Conflicts")).toBeInTheDocument();
-    expect(screen.getByText(/1 visit\(s\) with conflicts/)).toBeInTheDocument();
+    expect(screen.getByText(/1 visit with conflicts/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Boiler check/ })).toHaveAttribute("href", "/requests/r-1");
   });
 

@@ -107,3 +107,15 @@ export const PRIORITY_LABELS: Record<string, string> = {
   NORMAL: "Normal",
   HIGH: "High",
 };
+
+/** English count with the right noun form: plural(1, "request") -> "1 request",
+ *  plural(2, "request") -> "2 requests", plural(2, "entry", "entries") -> "2 entries". */
+export function plural(count: number, one: string, many: string = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/** Same for a unit the API sends in plural form ("requests"): 1 -> "1 request". */
+export function countWithUnit(count: number, unitPlural: string): string {
+  const one = unitPlural.endsWith("s") ? unitPlural.slice(0, -1) : unitPlural;
+  return plural(count, one, unitPlural);
+}

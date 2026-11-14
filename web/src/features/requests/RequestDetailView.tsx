@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardTitle, Skeleton } from "@/components/ui/card";
 import { ApiError, apiFetch, fileUrl } from "@/lib/api";
 import { messageFor } from "@/lib/errors";
-import { formatDateTime, formatTimeRange, formatWorkingDuration, STATUS_LABELS } from "@/lib/format";
+import { formatDateTime, formatTimeRange, formatWorkingDuration, plural, STATUS_LABELS } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import { AssignmentPanel } from "@/features/dispatcher/AssignmentPanel";
 import { invalidateRequestViews, isStaff } from "@/features/dispatcher/common";
@@ -102,6 +102,7 @@ export function RequestDetailView() {
 
   const can = (name: string) => req.allowed_actions.some((a) => a.action === name);
   const visit = req.current_assignment;
+  const lastVisit = visit ? null : (req.last_visit ?? null);
   const photos = req.attachments.filter((f) => f.kind !== "NOTE");
 
   return (
@@ -204,7 +205,11 @@ export function RequestDetailView() {
               </dd>
               <dt className="text-muted-foreground">Technician visit</dt>
               <dd>
-                {visit ? `${visit.technician_name}, ${formatTimeRange(visit.start_at, visit.end_at, timeZone)}` : "Not scheduled yet"}
+                {visit
+                  ? `${visit.technician_name}, ${formatTimeRange(visit.start_at, visit.end_at, timeZone)}`
+                  : lastVisit
+                    ? `${lastVisit.technician_name}, ${formatTimeRange(lastVisit.start_at, lastVisit.end_at, timeZone)} · Completed`
+                    : "Not scheduled yet"}
               </dd>
               <dt className="text-muted-foreground">Created</dt>
               <dd>
@@ -300,7 +305,7 @@ function SlaCard({ req, timeZone }: { req: RequestDetail; timeZone: string }) {
           </>
         ) : null}
         <dt className="text-muted-foreground">Budget</dt>
-        <dd>{Math.round(sla.budget_seconds / 3600)} working hours</dd>
+        <dd>{plural(Math.round(sla.budget_seconds / 3600), "working hour")}</dd>
       </dl>
       <p className="mt-2 text-xs text-muted-foreground">Times in {timeZone}; only working hours count.</p>
     </Card>
@@ -314,6 +319,9 @@ const KIND_TEXT: Record<string, string> = {
   ASSIGNED: "Visit planned",
   FEEDBACK: "Rating",
   FILE_ADDED: "Photo",
+  PRIORITY_CHANGED: "Priority",
+  CATEGORY_CHANGED: "Category",
+  TRIAGE_UPDATED: "Triage",
 };
 
 function Timeline({ entries, timeZone }: { entries: TimelineEntry[]; timeZone: string }) {

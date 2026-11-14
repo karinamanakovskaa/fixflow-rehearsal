@@ -151,14 +151,14 @@ describe("ReportsPage (REPORT-01..06)", () => {
     // Utilization is not capped at 100 % and says so.
     expect(await screen.findByText("125.0 %")).toBeInTheDocument();
     expect(screen.getAllByText("overloaded")).toHaveLength(1);
-    expect(screen.getByText("All 21 technician(s)")).toBeInTheDocument();
+    expect(screen.getByText("All 21 technicians")).toBeInTheDocument();
   });
 
   it("sends the URL filters to every report and pages utilization on the server", async () => {
     const fetchMock = render("date_from=2026-11-01&date_to=2026-11-07&category_id=c-1&offset=20", {
       "GET /reports/utilization": () => jsonResponse(200, utilization(20)),
     });
-    await screen.findByText("All 21 technician(s)");
+    await screen.findByText("All 21 technicians");
     const urls = reportUrls(fetchMock);
     expect(new Set(urls.map((u) => u.pathname))).toEqual(
       new Set(["/api/v1/reports/dashboard", "/api/v1/reports/daily", "/api/v1/reports/utilization", "/api/v1/reports/costs"]),

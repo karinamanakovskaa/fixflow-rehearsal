@@ -5,18 +5,19 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { Plus, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Badge, Card, CardTitle, Skeleton } from "@/components/ui/card";
+import { DateField } from "@/components/ui/date-field";
 import { Field, fieldDescribedBy, Input, Select, Textarea } from "@/components/ui/form-controls";
 import { ErrorCard, invalidateRequestViews, PageTitle, Pager, todayInZone } from "@/features/dispatcher/common";
 import { useUrlState } from "@/hooks/useUrlState";
 import { apiFetch } from "@/lib/api";
-import { formatDay, PRIORITY_LABELS } from "@/lib/format";
+import { formatDay, plural, PRIORITY_LABELS } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import { DESCRIPTION_MAX, DESCRIPTION_MIN, TITLE_MAX, TITLE_MIN } from "@/lib/schemas";
 import type { AdminCategory, AssetOut, GenerateResult, MaintenancePlan, Page, PlanRequestItem } from "@/lib/types";
@@ -78,9 +79,9 @@ export function MaintenancePage() {
       {lastRun ? (
         <Card role="status" aria-label="Generation result">
           <p className="text-sm">
-            Generated up to {lastRun.as_of ? formatDay(lastRun.as_of) : "today"}: <strong>{lastRun.created}</strong> new request
-            {lastRun.created === 1 ? "" : "s"}, {lastRun.already_existing} already existed (never duplicated), {lastRun.skipped.length} plan
-            {lastRun.skipped.length === 1 ? "" : "s"} skipped.
+            Generated up to {lastRun.as_of ? formatDay(lastRun.as_of) : "today"}: <strong>{lastRun.created}</strong>{" "}
+            {lastRun.created === 1 ? "new request" : "new requests"}, {lastRun.already_existing} already existed (never duplicated),{" "}
+            {plural(lastRun.skipped.length, "plan")} skipped.
           </p>
         </Card>
       ) : null}
@@ -172,7 +173,7 @@ export function MaintenancePage() {
               idempotencyKey: newCommandId(),
             });
             setLastRun(result);
-            toast.success(`${result.created} new request${result.created === 1 ? "" : "s"} generated`);
+            toast.success(`${plural(result.created, "new request", "new requests")} generated`);
             refresh();
           }}
           onClose={() => setGenerating(false)}
@@ -209,6 +210,7 @@ function PlanForm({ orgId, today, onDone, onSaved }: { orgId: string; today: str
   });
   const {
     register,
+    control,
     handleSubmit,
     setError,
     formState: { errors, isSubmitting },
@@ -276,7 +278,20 @@ function PlanForm({ orgId, today, onDone, onSaved }: { orgId: string; today: str
         </Select>
       </Field>
       <Field id="plan-first-date" label="First date" required error={errors.first_date?.message}>
-        <Input id="plan-first-date" type="date" {...describedBy("plan-first-date", errors.first_date?.message)} {...register("first_date")} />
+        <Controller
+          control={control}
+          name="first_date"
+          render={({ field }) => (
+            <DateField
+              id="plan-first-date"
+              value={field.value}
+              onChange={(v, text) => field.onChange(v || text)}
+              onBlur={field.onBlur}
+              invalid={Boolean(errors.first_date)}
+              describedBy={fieldDescribedBy("plan-first-date", errors.first_date?.message)}
+            />
+          )}
+        />
       </Field>
       <div className="flex flex-col gap-2 sm:col-span-2">
         <FormError message={formError} />

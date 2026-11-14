@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -38,7 +38,7 @@ describe("SettingsPage (ORG-01/02)", () => {
     renderWithSession(<SettingsPage />, { membership: admin, orgId: ORG_A });
 
     expect(await screen.findByText(/Demo holiday/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/^Date/), { target: { value: "2026-11-20" } });
+    await user.type(screen.getByLabelText(/^Date/), "20.11.26");
     await user.type(screen.getByLabelText(/^Name/, { selector: "#holiday-name" }), "Same day again");
     await user.click(screen.getByRole("button", { name: "Add holiday" }));
 

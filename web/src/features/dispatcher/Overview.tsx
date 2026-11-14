@@ -6,6 +6,7 @@ import Link from "next/link";
 
 import { Card, CardTitle } from "@/components/ui/card";
 import { apiFetch } from "@/lib/api";
+import { plural } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import type { OverdueItem, Page, RequestListItem, ScheduleOut } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -127,9 +128,9 @@ export function Overview() {
             <p className="text-sm">The schedule cannot be loaded.</p>
           ) : (
             <p className="mb-3 text-sm">
-              {schedule.data ? `${visits.length} active visit(s) of ${schedule.data.technicians.length} technician(s)` : "…"}
+              {schedule.data ? `${plural(visits.length, "active visit")} of ${plural(schedule.data.technicians.length, "technician")}` : "…"}
               {withConflicts > 0 || techniciansWithConflicts > 0
-                ? ` · ${withConflicts} visit(s) with a conflict`
+                ? ` · ${plural(withConflicts, "visit")} with a conflict`
                 : schedule.data
                   ? " · no conflicts"
                   : ""}
@@ -145,7 +146,7 @@ export function Overview() {
             Overdue queue
           </CardTitle>
           <p className="mb-3 text-sm">
-            {overdue.isError ? "The queue cannot be loaded." : `${overdue.data?.total ?? "…"} open request(s) past the deadline`}
+            {overdue.isError ? "The queue cannot be loaded." : overdue.data ? `${plural(overdue.data.total, "open request")} past the deadline` : "… open requests past the deadline"}
           </p>
           <Link href="/overdue" className="text-sm text-primary underline underline-offset-4">
             Open the overdue queue

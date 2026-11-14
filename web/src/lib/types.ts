@@ -166,6 +166,17 @@ export interface RequestDetail {
     end_at: string;
     status: string;
   } | null;
+  /** Latest COMPLETED visit, given only when there is no active one. */
+  last_visit?: {
+    id: string;
+    technician_id: string;
+    technician_name: string;
+    start_at: string;
+    end_at: string;
+    status: string;
+  } | null;
+  /** Staff only: next working slot in the org calendar (default start of a new visit). */
+  default_visit_start?: string | null;
   completed_at: string | null;
   closed_at: string | null;
   created_at: string;

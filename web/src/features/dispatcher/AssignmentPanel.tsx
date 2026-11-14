@@ -15,10 +15,11 @@ import {
   AlertDialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { DateTimeField } from "@/components/ui/date-field";
 import { Field, fieldDescribedBy, Input, Label, Select, Textarea } from "@/components/ui/form-controls";
 import { ApiError, apiFetch } from "@/lib/api";
 import { messageFor, rejectionMessages } from "@/lib/errors";
-import { formatMinutes, formatTimeRange, isoToZonedLocal, zonedLocalToIso } from "@/lib/format";
+import { formatMinutes, formatTimeRange, isoToZonedLocal, plural, zonedLocalToIso } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import { REASON_MAX, reasonSchema } from "@/lib/schemas";
 import type { AllowedAction, Candidate, Page, RequestDetail } from "@/lib/types";
@@ -43,13 +44,18 @@ interface Props {
   now?: Date;
 }
 
-/** First suggested start: the customer's preferred time if still ahead, else the next full hour. */
-function initialStart(req: RequestDetail, timeZone: string, now: Date): string {
+/**
+ * First suggested start: the current visit or the customer's preferred time if still
+ * ahead, else the server's next working slot in the org calendar (working hours, no
+ * weekends or holidays, 30-minute grid); the next full hour only if the server has none.
+ */
+export function initialStart(req: RequestDetail, timeZone: string, now: Date): string {
   const current = req.current_assignment?.start_at;
   if (current && new Date(current) > now) return isoToZonedLocal(current, timeZone);
   if (req.preferred_start_at && new Date(req.preferred_start_at) > now) {
     return isoToZonedLocal(req.preferred_start_at, timeZone);
   }
+  if (req.default_visit_start) return isoToZonedLocal(req.default_visit_start, timeZone);
   const next = new Date(now);
   next.setUTCMinutes(0, 0, 0);
   next.setUTCHours(next.getUTCHours() + 1);
@@ -210,14 +216,14 @@ export function AssignmentPanel({
 
       <form onSubmit={check} noValidate className="mb-4 flex flex-wrap items-end gap-3" aria-label="Visit time">
         <Field id="slot-start" label={mode === "assign" ? "Start" : "New start"} error={slotError} hint={`Time zone ${timeZone}`}>
-          <Input
+          <DateTimeField
             id="slot-start"
-            type="datetime-local"
+            timeLabel={mode === "assign" ? "Start time (24 h)" : "New start time (24 h)"}
             value={startLocal}
-            onChange={(e) => setStartLocal(e.target.value)}
-            aria-invalid={Boolean(slotError)}
-            aria-describedby={fieldDescribedBy("slot-start", slotError, true)}
-            className="w-56"
+            now={now}
+            onChange={setStartLocal}
+            invalid={Boolean(slotError)}
+            describedBy={fieldDescribedBy("slot-start", slotError, true)}
           />
         </Field>
         <div className="flex flex-col gap-1.5">
@@ -322,7 +328,7 @@ export function AssignmentPanel({
                     {c.missing_skills.length ? ` · missing: ${c.missing_skills.join(", ")}` : ""}
                   </span>
                   <span className="text-muted-foreground">
-                    Load: {c.load.visits_day} visit(s), {formatMinutes(c.load.minutes_day)} that day · {c.load.visits_week} visit(s),{" "}
+                    Load: {plural(c.load.visits_day, "visit")}, {formatMinutes(c.load.minutes_day)} that day · {plural(c.load.visits_week, "visit")},{" "}
                     {formatMinutes(c.load.minutes_week)} that week
                   </span>
                   {c.rejections.length > 0 ? (

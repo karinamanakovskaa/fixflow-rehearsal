@@ -6,10 +6,11 @@ import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { Badge, Card, Skeleton } from "@/components/ui/card";
+import { DateField } from "@/components/ui/date-field";
 import { Label } from "@/components/ui/form-controls";
 import { useUrlState } from "@/hooks/useUrlState";
 import { apiFetch } from "@/lib/api";
-import { formatDay, formatTime } from "@/lib/format";
+import { formatDay, formatTime, plural } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import type { ScheduleAssignment, ScheduleOut, TechnicianSchedule, TimeOff } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -76,12 +77,13 @@ export function ScheduleView() {
         </div>
         <div className="flex flex-col gap-1">
           <Label htmlFor="schedule-date">Date</Label>
-          <input
+          <DateField
             id="schedule-date"
-            type="date"
-            className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+            className="w-36"
             value={day}
-            onChange={(e) => isIsoDate(e.target.value) && go(e.target.value)}
+            onChange={(v) => {
+              if (isIsoDate(v)) go(v);
+            }}
           />
         </div>
         <div className="flex gap-1" role="group" aria-label="View">
@@ -100,7 +102,7 @@ export function ScheduleView() {
         {data ? (
           <p className="text-sm text-muted-foreground" aria-live="polite">
             {data.view === "week" ? `${formatDay(data.days[0])} – ${formatDay(data.days[data.days.length - 1])}` : formatDay(data.days[0])} ·{" "}
-            {conflicts === 0 ? "no conflicts" : `${conflicts} visit(s) with conflicts`} · times in {zone}
+            {conflicts === 0 ? "no conflicts" : `${plural(conflicts, "visit")} with conflicts`} · times in {zone}
           </p>
         ) : null}
       </div>

@@ -4,7 +4,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/form-controls";
+import { TimeField } from "@/components/ui/date-field";
 import { messageFor } from "@/lib/errors";
 import type { WeeklyInterval } from "@/lib/types";
 import { newCommandId } from "@/lib/utils";
@@ -119,27 +119,25 @@ export function WeeklyIntervalsEditor({
                         <label htmlFor={`${id}-start`} className="sr-only">
                           {dayName} interval {index + 1} start
                         </label>
-                        <Input
+                        <TimeField
                           id={`${id}-start`}
-                          type="time"
-                          className="w-32"
+                          className="w-24"
                           value={r.start}
-                          aria-invalid={Boolean(problem)}
-                          aria-describedby={problem ? `${id}-error` : undefined}
-                          onChange={(e) => update(r.key, { start: e.target.value })}
+                          invalid={Boolean(problem)}
+                          describedBy={problem ? `${id}-error` : undefined}
+                          onChange={(v) => update(r.key, { start: v })}
                         />
                         <span aria-hidden="true">–</span>
                         <label htmlFor={`${id}-end`} className="sr-only">
                           {dayName} interval {index + 1} end
                         </label>
-                        <Input
+                        <TimeField
                           id={`${id}-end`}
-                          type="time"
-                          className="w-32"
+                          className="w-24"
                           value={r.end}
-                          aria-invalid={Boolean(problem)}
-                          aria-describedby={problem ? `${id}-error` : undefined}
-                          onChange={(e) => update(r.key, { end: e.target.value })}
+                          invalid={Boolean(problem)}
+                          describedBy={problem ? `${id}-error` : undefined}
+                          onChange={(v) => update(r.key, { end: v })}
                         />
                         <Button
                           type="button"

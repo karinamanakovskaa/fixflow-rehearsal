@@ -18,10 +18,19 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Card, CardTitle, Skeleton } from "@/components/ui/card";
-import { Input, Label } from "@/components/ui/form-controls";
+import { DateField } from "@/components/ui/date-field";
+import { Label } from "@/components/ui/form-controls";
 import { useUrlState } from "@/hooks/useUrlState";
 import { apiFetch } from "@/lib/api";
-import { formatDay, formatMinutes, formatTimeRange, PRIORITY_LABELS, STATUS_LABELS } from "@/lib/format";
+import {
+  countWithUnit,
+  formatDay,
+  formatMinutes,
+  formatTimeRange,
+  plural,
+  PRIORITY_LABELS,
+  STATUS_LABELS,
+} from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import type {
   Category,
@@ -119,22 +128,25 @@ export function ReportsPage() {
       >
         <div className="flex flex-col gap-1">
           <Label htmlFor="r-from">From</Label>
-          <Input
+          <DateField
             id="r-from"
-            type="date"
             className="w-40"
             value={url.get("date_from") || period?.date_from || ""}
-            onChange={(e) => url.set({ date_from: e.target.value })}
+            onChange={(v, text) => {
+              // Only a complete date (or an emptied field) changes the filter, not half-typed text.
+              if (v || !text) url.set({ date_from: v });
+            }}
           />
         </div>
         <div className="flex flex-col gap-1">
           <Label htmlFor="r-to">To</Label>
-          <Input
+          <DateField
             id="r-to"
-            type="date"
             className="w-40"
             value={url.get("date_to") || period?.date_to || ""}
-            onChange={(e) => url.set({ date_to: e.target.value })}
+            onChange={(v, text) => {
+              if (v || !text) url.set({ date_to: v });
+            }}
           />
         </div>
         <FilterSelect id="r-category" label="Category" value={url.get("category_id")} onChange={(v) => url.set({ category_id: v })}>
@@ -176,7 +188,7 @@ export function ReportsPage() {
       </form>
       {period ? (
         <p className="text-sm text-muted-foreground" aria-live="polite">
-          Period {formatDay(period.date_from)} – {formatDay(period.date_to)} ({period.days} day(s), time zone{" "}
+          Period {formatDay(period.date_from)} – {formatDay(period.date_to)} ({plural(period.days, "day")}, time zone{" "}
           {period.timezone}). Status counts, open and overdue are the current state; the rest is for the period.
         </p>
       ) : null}
@@ -238,7 +250,7 @@ function DashboardSection({ query, timeZone }: { query: Q<DashboardReport>; time
         <Tile
           label="Technician load"
           value={pct(d.utilization)}
-          hint={`${formatMinutes(d.utilization.scheduled_minutes)} booked of ${formatMinutes(d.utilization.available_minutes)} available, ${d.utilization.technicians} technician(s)`}
+          hint={`${formatMinutes(d.utilization.scheduled_minutes)} booked of ${formatMinutes(d.utilization.available_minutes)} available, ${plural(d.utilization.technicians, "technician")}`}
           icon={Gauge}
         />
       </ul>
@@ -319,7 +331,7 @@ function DailyChart({ query }: { query: Q<DailyReport> }) {
       <p className="mb-2 text-xs text-muted-foreground">
         Unit: {d.unit} per local day ({d.period.timezone}). Total: {created} new, {completed} completed.
       </p>
-      <ChartBox label={`Line chart: ${created} new and ${completed} completed requests over ${d.days.length} days`}>
+      <ChartBox label={`Line chart: ${created} new and ${completed} completed requests over ${plural(d.days.length, "day")}`}>
         <LineChart data={d.days} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
           <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
           <XAxis dataKey="date" tickFormatter={shortDay} tick={AXIS} tickLine={false} axisLine={false} minTickGap={16} />
@@ -334,7 +346,7 @@ function DailyChart({ query }: { query: Q<DailyReport> }) {
           <Tooltip
             contentStyle={TOOLTIP_STYLE}
             labelFormatter={(label) => formatDay(String(label))}
-            formatter={(value, name) => [`${String(value)} ${d.unit}`, name]}
+            formatter={(value, name) => [countWithUnit(Number(value), d.unit), name]}
           />
           <Legend wrapperStyle={{ fontSize: 12 }} />
           <Line type="monotone" dataKey="created" name="New" stroke="var(--chart-1)" strokeWidth={2} dot={{ r: 3 }} />
@@ -397,7 +409,7 @@ function PriorityChart({ query }: { query: Q<DailyReport> }) {
             <Tooltip
               contentStyle={TOOLTIP_STYLE}
               cursor={{ fill: "var(--muted)" }}
-              formatter={(value) => [`${String(value)} ${d.unit}`, "Created"]}
+              formatter={(value) => [countWithUnit(Number(value), d.unit), "Created"]}
             />
             <Bar
               dataKey="count"
@@ -419,7 +431,7 @@ function PriorityChart({ query }: { query: Q<DailyReport> }) {
                 <tr key={c.category_id} className="border-b last:border-0">
                   <td className="py-1">{c.category_name}</td>
                   <td className="py-1 text-right tabular-nums">
-                    {c.count} {d.unit}
+                    {countWithUnit(c.count, d.unit)}
                   </td>
                 </tr>
               ))}
@@ -469,7 +481,7 @@ function UtilizationSection({ query, onPage }: { query: Q<UtilizationReport>; on
             </tbody>
             <tfoot>
               <tr className="font-medium">
-                <td className="pt-2">All {u.totals.technicians} technician(s)</td>
+                <td className="pt-2">All {plural(u.totals.technicians, "technician")}</td>
                 <td className="pt-2 text-right tabular-nums">{formatMinutes(u.totals.scheduled_minutes)}</td>
                 <td className="pt-2 text-right tabular-nums">{formatMinutes(u.totals.available_minutes)}</td>
                 <td className="pt-2 text-right tabular-nums">{pct(u.totals)}</td>
@@ -498,7 +510,7 @@ function CostsSection({ query }: { query: Q<CostsReport> }) {
           <dd className="text-2xl font-semibold tabular-nums">{c.approved_estimates_total_display}</dd>
         </div>
         <div>
-          <dt className="text-muted-foreground">Materials used ({c.materials_used_count} write-off(s))</dt>
+          <dt className="text-muted-foreground">Materials used ({plural(c.materials_used_count, "write-off")})</dt>
           <dd className="text-2xl font-semibold tabular-nums">{c.materials_used_total_display}</dd>
         </div>
       </dl>

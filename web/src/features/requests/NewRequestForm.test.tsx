@@ -171,4 +171,16 @@ describe("NewRequestForm", () => {
     renderWithSession(<NewRequestForm />);
     await waitFor(() => expect(screen.getByLabelText(/Title/)).toHaveValue("Broken window"));
   });
+
+  it("a half-typed preferred time blocks sending instead of being dropped", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(routeFetch(baseRoutes()));
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithSession(<NewRequestForm />);
+    await fillValid(user);
+    await user.type(screen.getByLabelText(/Preferred time: from/), "251126");
+    await user.click(screen.getByRole("button", { name: "Submit request" }));
+    expect(await screen.findByText("Enter a valid date (dd.mm.yy) and time (HH:MM)")).toBeInTheDocument();
+    expect(postCalls(fetchMock)).toHaveLength(0);
+  });
 });

@@ -4,19 +4,21 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
 import { Badge, Card, CardTitle, Skeleton } from "@/components/ui/card";
+import { DateTimeField } from "@/components/ui/date-field";
 import { Field, fieldDescribedBy, Input, Label, Select } from "@/components/ui/form-controls";
 import { ErrorCard, PageTitle, Pager } from "@/features/dispatcher/common";
 import { useUrlState } from "@/hooks/useUrlState";
 import { ApiError, apiFetch } from "@/lib/api";
 import { messageFor } from "@/lib/errors";
-import { formatDateTime, zonedLocalToIso } from "@/lib/format";
+import { formatDateTime, plural, zonedLocalToIso } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
+import { LOCAL_DATE_TIME, LOCAL_DATE_TIME_MESSAGE } from "@/lib/schemas";
 import type { AdminTechnician, Member, Page, Role, Skill, TimeOff } from "@/lib/types";
 import { useSession } from "@/providers/session";
 
@@ -356,7 +358,7 @@ function Technicians({ orgId, timeZone }: { orgId: string; timeZone: string }) {
                 <span className="flex flex-wrap gap-1 text-sm text-muted-foreground">
                   <Badge>{t.is_active ? "Takes jobs" : "No new jobs"}</Badge>
                   <Badge>
-                    {t.skill_ids.length} skill{t.skill_ids.length === 1 ? "" : "s"}
+                    {plural(t.skill_ids.length, "skill")}
                   </Badge>
                 </span>
               </button>
@@ -478,8 +480,8 @@ function TechnicianPanel({
 
 const timeOffSchema = z
   .object({
-    start: z.string().min(1, "Choose the start."),
-    end: z.string().min(1, "Choose the end."),
+    start: z.string().min(1, "Choose the start.").regex(LOCAL_DATE_TIME, LOCAL_DATE_TIME_MESSAGE),
+    end: z.string().min(1, "Choose the end.").regex(LOCAL_DATE_TIME, LOCAL_DATE_TIME_MESSAGE),
     reason: z.string().max(200, "At most 200 characters."),
   })
   .refine((v) => !v.start || !v.end || v.end > v.start, { path: ["end"], message: "The end must be after the start." });
@@ -505,6 +507,7 @@ function TimeOffBlock({
   });
   const {
     register,
+    control,
     handleSubmit,
     reset,
     setError,
@@ -560,25 +563,41 @@ function TimeOffBlock({
         </ul>
       ) : null}
       <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-wrap items-start gap-3">
-        <div className="w-56">
+        <div className="w-64">
           <Field id={`${p}-start`} label="From" required error={errors.start?.message}>
-            <Input
-              id={`${p}-start`}
-              type="datetime-local"
-              aria-invalid={Boolean(errors.start)}
-              aria-describedby={fieldDescribedBy(`${p}-start`, errors.start?.message)}
-              {...register("start")}
+            <Controller
+              control={control}
+              name="start"
+              render={({ field }) => (
+                <DateTimeField
+                  id={`${p}-start`}
+                  timeLabel="From time (24 h)"
+                  value={field.value}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  invalid={Boolean(errors.start)}
+                  describedBy={fieldDescribedBy(`${p}-start`, errors.start?.message)}
+                />
+              )}
             />
           </Field>
         </div>
-        <div className="w-56">
+        <div className="w-64">
           <Field id={`${p}-end`} label="Until" required error={errors.end?.message}>
-            <Input
-              id={`${p}-end`}
-              type="datetime-local"
-              aria-invalid={Boolean(errors.end)}
-              aria-describedby={fieldDescribedBy(`${p}-end`, errors.end?.message)}
-              {...register("end")}
+            <Controller
+              control={control}
+              name="end"
+              render={({ field }) => (
+                <DateTimeField
+                  id={`${p}-end`}
+                  timeLabel="Until time (24 h)"
+                  value={field.value}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  invalid={Boolean(errors.end)}
+                  describedBy={fieldDescribedBy(`${p}-end`, errors.end?.message)}
+                />
+              )}
             />
           </Field>
         </div>

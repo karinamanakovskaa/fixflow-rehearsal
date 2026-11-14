@@ -6,11 +6,12 @@ import { ImagePlus, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useForm, useWatch } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { DateTimeField } from "@/components/ui/date-field";
 import { Field, fieldDescribedBy, Input, Select, Textarea } from "@/components/ui/form-controls";
 import { apiFetch } from "@/lib/api";
 import { applyFieldErrors, messageFor } from "@/lib/errors";
@@ -376,21 +377,37 @@ export function NewRequestForm() {
           </Select>
         </Field>
         <Field id="preferred_start_at" label="Preferred time: from (optional)" error={err("preferred_start_at")}>
-          <Input
-            id="preferred_start_at"
-            type="datetime-local"
-            aria-invalid={Boolean(errors.preferred_start_at)}
-            aria-describedby={fieldDescribedBy("preferred_start_at", err("preferred_start_at"))}
-            {...register("preferred_start_at")}
+          <Controller
+            control={control}
+            name="preferred_start_at"
+            render={({ field }) => (
+              <DateTimeField
+                id="preferred_start_at"
+                timeLabel="Preferred time from, hours (24 h)"
+                value={field.value ?? ""}
+                onChange={field.onChange}
+                onBlur={field.onBlur}
+                invalid={Boolean(errors.preferred_start_at)}
+                describedBy={fieldDescribedBy("preferred_start_at", err("preferred_start_at"))}
+              />
+            )}
           />
         </Field>
         <Field id="preferred_end_at" label="Preferred time: until (optional)" error={err("preferred_end_at")}>
-          <Input
-            id="preferred_end_at"
-            type="datetime-local"
-            aria-invalid={Boolean(errors.preferred_end_at)}
-            aria-describedby={fieldDescribedBy("preferred_end_at", err("preferred_end_at"))}
-            {...register("preferred_end_at")}
+          <Controller
+            control={control}
+            name="preferred_end_at"
+            render={({ field }) => (
+              <DateTimeField
+                id="preferred_end_at"
+                timeLabel="Preferred time until, hours (24 h)"
+                value={field.value ?? ""}
+                onChange={field.onChange}
+                onBlur={field.onBlur}
+                invalid={Boolean(errors.preferred_end_at)}
+                describedBy={fieldDescribedBy("preferred_end_at", err("preferred_end_at"))}
+              />
+            )}
           />
         </Field>
       </Card>

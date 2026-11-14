@@ -11,7 +11,7 @@ import { Card, Skeleton } from "@/components/ui/card";
 import { Input, Label, Select } from "@/components/ui/form-controls";
 import { useUrlState } from "@/hooks/useUrlState";
 import { apiFetch } from "@/lib/api";
-import { formatDateTime, PRIORITY_LABELS, STATUS_LABELS } from "@/lib/format";
+import { formatDateTime, plural, PRIORITY_LABELS, STATUS_LABELS } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import type { Category, Page, PropertyOut, RequestListItem, RequestStatus } from "@/lib/types";
 import { useSession } from "@/providers/session";
@@ -232,7 +232,7 @@ export function StaffRequestList() {
 
       {data ? (
         <p className="text-sm text-muted-foreground" aria-live="polite">
-          {data.total === 1 ? "1 request" : `${data.total} requests`}
+          {plural(data.total, "request")}
           {filtered ? " match the filters" : ""}
         </p>
       ) : null}

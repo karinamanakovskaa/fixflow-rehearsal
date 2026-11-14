@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
 import { Field, fieldDescribedBy, Input } from "@/components/ui/form-controls";
+import { PasswordInput } from "@/components/ui/password-input";
 import { apiFetch } from "@/lib/api";
 import { messageFor } from "@/lib/errors";
 import type { Me } from "@/lib/types";
@@ -63,9 +64,8 @@ export function LoginForm({ defaultEmail = "", onSuccess, idPrefix = "login" }: 
         />
       </Field>
       <Field id={passwordId} label="Password" error={errors.password?.message} required>
-        <Input
+        <PasswordInput
           id={passwordId}
-          type="password"
           autoComplete="current-password"
           aria-invalid={Boolean(errors.password)}
           aria-describedby={fieldDescribedBy(passwordId, errors.password?.message)}

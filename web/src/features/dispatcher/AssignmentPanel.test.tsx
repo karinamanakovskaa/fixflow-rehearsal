@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { action, candidate, ORG_TZ, page, requestDetail } from "@/test/fixtures";
 import { jsonResponse, membership, ORG_A, renderWithSession, routeFetch } from "@/test/utils";
 
-import { AssignmentPanel } from "./AssignmentPanel";
+import { AssignmentPanel, initialStart } from "./AssignmentPanel";
 
 const dispatcher = membership("DISPATCHER");
 const NOW = new Date("2026-11-16T03:10:00Z"); // 09:10 in Bishkek
@@ -90,7 +90,7 @@ describe("AssignmentPanel (SCHED-05)", () => {
     expect(within(bakyt).getByText("Not available")).toBeInTheDocument();
     expect(within(bakyt).queryByRole("button")).not.toBeInTheDocument();
     const azamat = screen.getByText("Azamat Technician").closest("li") as HTMLElement;
-    expect(within(azamat).getByText(/1 visit\(s\), 1 h that day · 3 visit\(s\), 4 h that week/)).toBeInTheDocument();
+    expect(within(azamat).getByText(/1 visit, 1 h that day · 3 visits, 4 h that week/)).toBeInTheDocument();
     expect(within(azamat).getByRole("button", { name: "Assign Azamat Technician" })).toBeInTheDocument();
     expect(screen.getByText("1 of 2 can take this slot")).toBeInTheDocument();
   });
@@ -149,7 +149,8 @@ describe("AssignmentPanel (SCHED-05)", () => {
     });
     const button = await screen.findByRole("button", { name: "Move the visit to Azamat Technician" });
     // The form starts at the current visit (10:00 local on 17 Nov) with its length.
-    expect(screen.getByLabelText(/New start/)).toHaveValue("2026-11-17T10:00");
+    expect(screen.getByLabelText("New start")).toHaveValue("17.11.26");
+    expect(screen.getByLabelText("New start time (24 h)")).toHaveValue("10:00");
     expect(screen.getByLabelText("Duration")).toHaveValue("60");
 
     await user.click(button);
@@ -161,5 +162,46 @@ describe("AssignmentPanel (SCHED-05)", () => {
     await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
     const body = JSON.parse(String((posts(fetchMock)[0][1] as RequestInit).body));
     expect(body).toMatchObject({ technician_id: "t-1", reason: "Customer asked for later" });
+  });
+});
+
+describe("default start of a new visit", () => {
+  const SATURDAY = new Date("2026-11-14T07:00:00Z"); // Saturday 13:00 in Bishkek
+
+  it("uses the server's next working slot instead of 'now' on a weekend", () => {
+    const req = requestDetail({ default_visit_start: "2026-11-16T03:00:00Z" }); // Mon 09:00
+    expect(initialStart(req, ORG_TZ, SATURDAY)).toBe("2026-11-16T09:00");
+  });
+
+  it("still prefers the customer's preferred time when it is ahead", () => {
+    const req = requestDetail({
+      default_visit_start: "2026-11-16T03:00:00Z",
+      preferred_start_at: "2026-11-17T08:00:00Z",
+    });
+    expect(initialStart(req, ORG_TZ, SATURDAY)).toBe("2026-11-17T14:00");
+  });
+
+  it("shows the working slot in the form", async () => {
+    vi.stubGlobal("fetch", vi.fn(routeFetch({ "GET /requests/r-1111111-aaaa/candidates": () => jsonResponse(200, page([candidate()])) })));
+    renderWithSession(
+      <AssignmentPanel
+        orgId={ORG_A}
+        request={requestDetail({
+          default_visit_start: "2026-11-16T03:00:00Z",
+          allowed_actions: [action("assign", { to_status: "SCHEDULED" })],
+        })}
+        timeZone={ORG_TZ}
+        mode="assign"
+        unassignAction={null}
+        defaultDurationMinutes={60}
+        onChanged={vi.fn()}
+        onUnassign={vi.fn()}
+        now={SATURDAY}
+      />,
+      { membership: dispatcher, orgId: ORG_A },
+    );
+    expect(screen.getByLabelText("Start")).toHaveValue("16.11.26");
+    expect(screen.getByLabelText("Start time (24 h)")).toHaveValue("09:00");
+    await waitFor(() => expect(screen.getByText("Azamat Technician")).toBeInTheDocument());
   });
 });

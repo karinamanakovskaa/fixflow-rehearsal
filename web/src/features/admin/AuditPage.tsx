@@ -4,7 +4,8 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
 import { Card, Skeleton } from "@/components/ui/card";
-import { Input, Label, Select } from "@/components/ui/form-controls";
+import { DateField } from "@/components/ui/date-field";
+import { Label, Select } from "@/components/ui/form-controls";
 import { ErrorCard, isIsoDate, PageTitle, Pager } from "@/features/dispatcher/common";
 import { useUrlState } from "@/hooks/useUrlState";
 import { apiFetch } from "@/lib/api";
@@ -97,18 +98,26 @@ export function AuditPage() {
         </div>
         <div className="flex flex-col gap-1">
           <Label htmlFor="audit-from">From</Label>
-          <Input id="audit-from" type="date" className="w-40" value={from} onChange={(e) => url.set({ from: e.target.value })} />
+          <DateField
+            id="audit-from"
+            className="w-40"
+            value={from}
+            onChange={(v, text) => {
+              if (v || !text) url.set({ from: v });
+            }}
+          />
         </div>
         <div className="flex flex-col gap-1">
           <Label htmlFor="audit-to">To</Label>
-          <Input
+          <DateField
             id="audit-to"
-            type="date"
             className="w-40"
             value={to}
-            aria-invalid={Boolean(periodProblem)}
-            aria-describedby={periodProblem ? "audit-to-error" : undefined}
-            onChange={(e) => url.set({ to: e.target.value })}
+            invalid={Boolean(periodProblem)}
+            describedBy={periodProblem ? "audit-to-error" : undefined}
+            onChange={(v, text) => {
+              if (v || !text) url.set({ to: v });
+            }}
           />
         </div>
         <Button variant="outline" onClick={() => url.clear()}>

@@ -4,12 +4,13 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardTitle, Skeleton } from "@/components/ui/card";
+import { DateField } from "@/components/ui/date-field";
 import { Field, fieldDescribedBy, Input, Select } from "@/components/ui/form-controls";
 import { ErrorCard, PageTitle } from "@/features/dispatcher/common";
 import { apiFetch } from "@/lib/api";
@@ -188,6 +189,7 @@ function Holidays({ orgId }: { orgId: string }) {
   });
   const {
     register,
+    control,
     handleSubmit,
     setError,
     reset,
@@ -221,12 +223,19 @@ function Holidays({ orgId }: { orgId: string }) {
       <form onSubmit={handleSubmit((v) => setAdding(v))} noValidate className="mb-4 flex flex-wrap items-start gap-3">
         <div className="w-44">
           <Field id="holiday-day" label="Date" required error={errors.day?.message}>
-            <Input
-              id="holiday-day"
-              type="date"
-              aria-invalid={Boolean(errors.day)}
-              aria-describedby={fieldDescribedBy("holiday-day", errors.day?.message)}
-              {...register("day")}
+            <Controller
+              control={control}
+              name="day"
+              render={({ field }) => (
+                <DateField
+                  id="holiday-day"
+                  value={field.value}
+                  onChange={(v, text) => field.onChange(v || text)}
+                  onBlur={field.onBlur}
+                  invalid={Boolean(errors.day)}
+                  describedBy={fieldDescribedBy("holiday-day", errors.day?.message)}
+                />
+              )}
             />
           </Field>
         </div>
