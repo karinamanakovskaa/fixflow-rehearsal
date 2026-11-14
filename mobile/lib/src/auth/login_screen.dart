@@ -22,6 +22,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _sending = false;
+  bool _showPassword = false;
   String? _error;
 
   @override
@@ -98,11 +99,24 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             TextFormField(
               key: const Key('login-password'),
               controller: _password,
-              obscureText: true,
+              obscureText: !_showPassword,
               autofillHints: const [AutofillHints.password],
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Password',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  key: const Key('login-password-toggle'),
+                  // The tooltip is also the accessible name (TalkBack).
+                  tooltip: _showPassword ? 'Hide password' : 'Show password',
+                  isSelected: _showPassword,
+                  icon: Icon(
+                    _showPassword
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                  ),
+                  onPressed: () =>
+                      setState(() => _showPassword = !_showPassword),
+                ),
               ),
               validator: (v) =>
                   (v ?? '').isEmpty ? 'Enter your password' : null,

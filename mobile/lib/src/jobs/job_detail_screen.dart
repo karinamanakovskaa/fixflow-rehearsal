@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/api_client.dart';
 import '../core/api_error.dart';
+import '../core/app_theme.dart';
 import '../core/time_format.dart';
 import '../core/ui_states.dart';
 import '../offline/offline_widgets.dart';
@@ -152,6 +153,18 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           data: (b) => _body(context, b, zone),
         ),
       ),
+      // The next step of the job (Accept / Start work / Resume / Complete) is a
+      // large button always in reach at the bottom of the screen.
+      bottomNavigationBar: switch (bundle.value) {
+        final b? when mainTransition(b.detail.transitions) != null =>
+          _MainActionBar(
+            bundle: b,
+            action: mainTransition(b.detail.transitions)!,
+            sending: _sending,
+            onTransition: (a) => _transition(b, a),
+          ),
+        _ => null,
+      },
     );
   }
 
@@ -165,15 +178,31 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
       padding: const EdgeInsets.all(16),
       children: [
         if (b.cachedAt != null) CachedAtLine(cachedAt: b.cachedAt!),
-        Text(d.title, style: theme.textTheme.titleLarge),
+        Text(
+          d.title,
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
-          runSpacing: 4,
+          runSpacing: 6,
           children: [
             StatusChip(status: d.status),
-            Chip(label: Text('${priorityLabel(d.priority)} priority')),
-            Chip(label: Text(d.categoryName)),
+            LabelChip(
+              style: priorityStyle(d.priority, theme.brightness),
+              label: '${priorityLabel(d.priority)} priority',
+            ),
+            LabelChip(
+              style: ChipStyle(
+                icon: Icons.category_outlined,
+                background: theme.colorScheme.surface,
+                foreground: theme.colorScheme.onSurface,
+                border: theme.colorScheme.outlineVariant,
+              ),
+              label: d.categoryName,
+            ),
           ],
         ),
         if (lock != null)
@@ -192,29 +221,15 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
         ),
         if (queued.isNotEmpty)
           _Section(
+            icon: Icons.cloud_upload_outlined,
             title: 'Waiting to sync (not on the server yet)',
             children: [
               for (final item in queued) OutboxTile(item: item, zone: zone),
             ],
           ),
+        _visitSection(d, zone),
         _Section(
-          title: 'Visit',
-          children: [
-            if (d.visit == null)
-              const Text('No active visit.')
-            else ...[
-              Text(
-                formatRange(d.visit!.startAt, d.visit!.endAt, zone),
-                key: const Key('visit-time'),
-              ),
-              Text(
-                'Technician: ${d.visit!.technicianName} · '
-                'visit ${d.visit!.status.toLowerCase().replaceAll('_', ' ')}',
-              ),
-            ],
-          ],
-        ),
-        _Section(
+          icon: Icons.place_outlined,
           title: 'Where',
           children: [
             Text(d.propertyName, style: theme.textTheme.titleSmall),
@@ -225,6 +240,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           ],
         ),
         _Section(
+          icon: Icons.precision_manufacturing_outlined,
           title: 'Equipment',
           children: [
             Text(d.assetLabel ?? 'No equipment linked'),
@@ -232,12 +248,31 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           ],
         ),
         if (d.description.isNotEmpty)
-          _Section(title: 'Problem', children: [Text(d.description)]),
+          _Section(
+            icon: Icons.report_problem_outlined,
+            title: 'Problem',
+            children: [Text(d.description)],
+          ),
         _Section(
+          icon: Icons.timer_outlined,
           title: 'SLA',
-          children: [Text(_slaText(d.sla, zone), key: const Key('job-sla'))],
+          children: [
+            LabelChip(
+              style: slaStyle(
+                d.sla.status,
+                theme.brightness,
+                paused: d.sla.paused,
+              ),
+              label: d.sla.paused
+                  ? 'SLA paused'
+                  : 'SLA ${slaLabel(d.sla.status)}',
+            ),
+            const SizedBox(height: 6),
+            Text(_slaText(d.sla, zone), key: const Key('job-sla')),
+          ],
         ),
         _Section(
+          icon: Icons.request_quote_outlined,
           title: 'Estimate',
           children: [
             if (b.currentEstimate == null)
@@ -259,6 +294,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           ],
         ),
         _Section(
+          icon: Icons.photo_library_outlined,
           title: 'Work photos',
           children: [
             if (d.attachments.isEmpty)
@@ -272,6 +308,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           ],
         ),
         _Section(
+          icon: Icons.inventory_2_outlined,
           title: 'Materials used',
           children: [
             if (b.materials.isEmpty)
@@ -285,6 +322,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           ],
         ),
         _Section(
+          icon: Icons.sticky_note_2_outlined,
           title: 'Notes',
           children: [
             if (b.notes.isEmpty)
@@ -302,15 +340,64 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
           ],
         ),
         _Section(
+          icon: Icons.history,
           title: 'History',
           children: [
             for (final t in d.timeline.reversed)
-              Text(
-                '${formatDateTime(t.at, zone)} · ${t.summary}'
-                '${t.actorName == null ? '' : ' (${t.actorName})'}',
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(historyLine(t)),
+                    Text(
+                      formatDateTime(t.at, zone),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    if (t.body != null && t.body!.isNotEmpty)
+                      Text(
+                        '“${t.body}”',
+                        style: theme.textTheme.bodySmall,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
+                ),
               ),
           ],
         ),
+        // Room so the last card is not hidden behind the bottom button.
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+
+  Widget _visitSection(JobDetail d, String zone) {
+    final current = d.visit;
+    final last = current == null ? d.lastVisit : null;
+    final visit = current ?? last;
+    return _Section(
+      icon: Icons.event_outlined,
+      title: 'Visit',
+      children: [
+        if (visit == null)
+          const Text('No visit planned.')
+        else ...[
+          Text(
+            formatRange(visit.startAt, visit.endAt, zone),
+            key: const Key('visit-time'),
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          Text('Technician: ${visit.technicianName}'),
+          const SizedBox(height: 6),
+          LabelChip(
+            key: const Key('visit-status'),
+            style: visitStyle(visit.status, Theme.of(context).brightness),
+            label: 'Visit ${visitStatusLabel(visit.status)}',
+          ),
+        ],
       ],
     );
   }
@@ -334,6 +421,81 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
     'BLOCKED' => 'Job marked as blocked',
     _ => 'Status changed to ${statusLabel(to)}',
   };
+}
+
+/// "Note — Timur Technician": what happened and who did it (no duplicated
+/// words, statuses in plain language).
+String historyLine(TimelineEntry t) =>
+    t.actorName == null ? t.title : '${t.title} — ${t.actorName}';
+
+String visitStatusLabel(String status) =>
+    status.toLowerCase().replaceAll('_', ' ');
+
+/// The next step of the job, shown as the big bottom button: complete, start
+/// or resume, accept. Decline and "Blocked" stay with the other actions.
+AllowedAction? mainTransition(List<AllowedAction> transitions) {
+  for (final to in const ['COMPLETED', 'IN_PROGRESS', 'ACCEPTED']) {
+    for (final a in transitions) {
+      if (a.toStatus == to) return a;
+    }
+  }
+  return null;
+}
+
+IconData _actionIcon(String to) => switch (to) {
+  'ACCEPTED' => Icons.thumb_up_alt_outlined,
+  'IN_PROGRESS' => Icons.play_arrow_rounded,
+  'COMPLETED' => Icons.check_circle_outline,
+  _ => Icons.arrow_forward,
+};
+
+class _MainActionBar extends ConsumerWidget {
+  const _MainActionBar({
+    required this.bundle,
+    required this.action,
+    required this.sending,
+    required this.onTransition,
+  });
+
+  final JobBundle bundle;
+  final AllowedAction action;
+  final String? sending;
+  final void Function(AllowedAction) onTransition;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final d = bundle.detail;
+    final to = action.toStatus!;
+    final offline = isOffline(ref, cachedAt: bundle.cachedAt);
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        border: Border(top: BorderSide(color: scheme.outlineVariant)),
+      ),
+      child: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: FilledButton.icon(
+          key: Key('action-$to'),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(56),
+            textStyle: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          onPressed: sending != null || offline
+              ? null
+              : () => onTransition(action),
+          icon: sending == to
+              ? const SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Icon(_actionIcon(to)),
+          label: Text(actionLabel(d.status, to)),
+        ),
+      ),
+    );
+  }
 }
 
 String actionLabel(String from, String to) => switch (to) {
@@ -364,15 +526,17 @@ class _ActionsBar extends ConsumerWidget {
     // stay visible but disabled, with the reason below.
     final offline = isOffline(ref, cachedAt: bundle.cachedAt);
     final onlineOnly = d.transitions.isNotEmpty || d.can('use_material');
+    final main = mainTransition(d.transitions);
     final buttons = <Widget>[
       for (final a in d.transitions)
-        _button(
-          key: Key('action-${a.toStatus}'),
-          label: actionLabel(d.status, a.toStatus!),
-          loading: sending == a.toStatus,
-          primary: a.toStatus != 'TRIAGED',
-          onPressed: busy || offline ? null : () => onTransition(a),
-        ),
+        if (a != main)
+          _button(
+            key: Key('action-${a.toStatus}'),
+            label: actionLabel(d.status, a.toStatus!),
+            loading: sending == a.toStatus,
+            primary: a.toStatus != 'TRIAGED',
+            onPressed: busy || offline ? null : () => onTransition(a),
+          ),
       if (d.can('add_note'))
         _button(
           key: const Key('action-add-note'),
@@ -407,25 +571,25 @@ class _ActionsBar extends ConsumerWidget {
                 ),
         ),
     ];
-    if (buttons.isEmpty) {
+    if (buttons.isEmpty && main == null) {
       return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 8),
+        padding: EdgeInsets.only(top: 12),
         child: Text(
           'No actions available for you right now.',
           key: Key('no-actions'),
         ),
       );
     }
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(spacing: 8, runSpacing: 8, children: buttons),
-          if (offline && onlineOnly)
-            const OnlineOnlyNotice(text: onlineOnlyText),
-        ],
-      ),
+    if (buttons.isEmpty && !(offline && onlineOnly)) {
+      return const SizedBox.shrink();
+    }
+    return _Section(
+      icon: Icons.touch_app_outlined,
+      title: 'Actions',
+      children: [
+        Wrap(spacing: 8, runSpacing: 8, children: buttons),
+        if (offline && onlineOnly) const OnlineOnlyNotice(text: onlineOnlyText),
+      ],
     );
   }
 
@@ -448,28 +612,52 @@ class _ActionsBar extends ConsumerWidget {
   }
 }
 
+/// One part of the job (Visit, Where, SLA, ...) as its own card with an icon.
 class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.children});
+  const _Section({
+    required this.icon,
+    required this.title,
+    required this.children,
+  });
 
+  final IconData icon;
   final String title;
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: Theme.of(context).textTheme.labelLarge
-              ?.copyWith(color: Theme.of(context).colorScheme.primary),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              header: true,
+              child: Row(
+                children: [
+                  Icon(icon, size: 20, color: theme.colorScheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            ...children,
+          ],
         ),
-        const SizedBox(height: 4),
-        ...children,
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 class _TextDialog extends StatefulWidget {

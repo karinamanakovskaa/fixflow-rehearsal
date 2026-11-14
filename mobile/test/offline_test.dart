@@ -85,7 +85,6 @@ void main() {
 
     await openJob(tester);
     expect(find.byKey(const Key('cached-at')), findsOneWidget);
-    expect(find.text('12 Chui Ave'), findsOneWidget);
     final block = tester.widget<FilledButton>(
       find.byKey(const Key('action-BLOCKED')),
     );
@@ -99,6 +98,9 @@ void main() {
     expect(material.onPressed, isNull);
     expect(note.onPressed, isNotNull, reason: 'notes work offline');
     expect(find.byKey(const Key('offline-actions-note')), findsOneWidget);
+    // The saved job itself is readable offline (below the actions card).
+    await scrollJobTo(tester, find.text('12 Chui Ave'));
+    expect(find.text('12 Chui Ave'), findsOneWidget);
   });
 
   testWidgets('a job never opened is not invented offline', (tester) async {

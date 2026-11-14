@@ -202,19 +202,37 @@ class TimelineEntry {
     required this.kind,
     required this.actorName,
     required this.summary,
+    this.toStatus,
+    this.body,
   });
 
-  factory TimelineEntry.fromJson(Json json) => TimelineEntry(
-    at: time(json, 'at'),
-    kind: str(json, 'kind'),
-    actorName: strOrNull(json, 'actor_name'),
-    summary: str(json, 'summary'),
-  );
+  factory TimelineEntry.fromJson(Json json) {
+    final details = asJsonOrNull(json['details']) ?? const <String, Object?>{};
+    return TimelineEntry(
+      at: time(json, 'at'),
+      kind: str(json, 'kind'),
+      actorName: strOrNull(json, 'actor_name'),
+      summary: str(json, 'summary'),
+      toStatus: strOrNull(details, 'to_status'),
+      body: strOrNull(details, 'body'),
+    );
+  }
 
   final DateTime at;
   final String kind;
   final String? actorName;
   final String summary;
+
+  /// STATUS_CHANGED only: the new status.
+  final String? toStatus;
+
+  /// NOTE only: the note text.
+  final String? body;
+
+  /// What happened, in words: "Status: In progress", "Note", ...
+  String get title => kind == 'STATUS_CHANGED' && toStatus != null
+      ? 'Status: ${statusLabel(toStatus!)}'
+      : summary;
 }
 
 class JobDetail {
@@ -232,6 +250,7 @@ class JobDetail {
     required this.assetStatus,
     required this.customerName,
     required this.visit,
+    this.lastVisit,
     required this.sla,
     required this.attachments,
     required this.allowedActions,
@@ -243,6 +262,8 @@ class JobDetail {
     final asset = asJsonOrNull(json['asset']);
     final author = asJsonOrNull(json['author']);
     final visit = asJsonOrNull(json['current_assignment']);
+    // Older cached entries have no `last_visit`: it is simply null then.
+    final lastVisit = asJsonOrNull(json['last_visit']);
     return JobDetail(
       id: str(json, 'id'),
       title: str(json, 'title'),
@@ -260,6 +281,7 @@ class JobDetail {
       assetStatus: asset == null ? null : strOrNull(asset, 'status'),
       customerName: author == null ? null : strOrNull(author, 'name'),
       visit: visit == null ? null : Visit.fromJson(visit),
+      lastVisit: lastVisit == null ? null : Visit.fromJson(lastVisit),
       sla: Sla.fromJson(asJson(json['sla'])),
       attachments: asJsonList(json['attachments'])
           .map(FileInfo.fromJson)
@@ -286,6 +308,10 @@ class JobDetail {
   final String? assetStatus;
   final String? customerName;
   final Visit? visit;
+
+  /// The latest completed visit, given by the server when no visit is active
+  /// (a completed or closed job still shows who came and when).
+  final Visit? lastVisit;
   final Sla sla;
   final List<FileInfo> attachments;
   final List<AllowedAction> allowedActions;

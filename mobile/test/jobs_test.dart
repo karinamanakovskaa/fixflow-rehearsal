@@ -86,20 +86,20 @@ void main() {
       await openJob(tester);
 
       expect(find.text('12 Chui Ave'), findsOneWidget);
-      expect(find.text('Access: Ask the guard for the key'), findsOneWidget);
-      expect(find.text('AC-02 · Server room AC (AC)'), findsOneWidget);
       expect(find.text('HVAC'), findsOneWidget);
       expect(find.text('High priority'), findsOneWidget);
       // 04:00Z–06:00Z is 10:00–12:00 in Asia/Bishkek.
       expect(find.text('Mon 16 Nov, 10:00–12:00'), findsOneWidget);
-      await tester.scrollUntilVisible(find.byKey(const Key('job-sla')), 200);
+      // Every section is its own card now: scroll to the lower ones.
+      await scrollJobTo(tester, find.text('Access: Ask the guard for the key'));
+      expect(find.text('Access: Ask the guard for the key'), findsOneWidget);
+      await scrollJobTo(tester, find.text('AC-02 · Server room AC (AC)'));
+      expect(find.text('AC-02 · Server room AC (AC)'), findsOneWidget);
+      await scrollJobTo(tester, find.byKey(const Key('job-sla')));
       expect(find.textContaining('6 h of working time left'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('job-estimate')),
-        200,
-      );
+      await scrollJobTo(tester, find.byKey(const Key('job-estimate')));
       expect(find.text('v1 · Approved · 1 500.00 KGS'), findsOneWidget);
-      await tester.scrollUntilVisible(find.textContaining('Scheduled'), 200);
+      await scrollJobTo(tester, find.textContaining('Dina Dispatcher'));
       expect(find.textContaining('Dina Dispatcher'), findsOneWidget);
     });
 

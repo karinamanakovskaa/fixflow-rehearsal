@@ -5,6 +5,7 @@ import 'auth/auth_controller.dart';
 import 'auth/auth_models.dart';
 import 'auth/login_screen.dart';
 import 'auth/org_picker_screen.dart';
+import 'core/app_theme.dart';
 import 'core/ui_states.dart';
 import 'home/home_screen.dart';
 
@@ -35,7 +36,10 @@ class _FixFlowAppState extends ConsumerState<FixFlowApp> {
     return MaterialApp(
       title: 'FixFlow Technician',
       navigatorKey: _navigatorKey,
-      theme: ThemeData(colorSchemeSeed: const Color(0xFF1F6FEB)),
+      // The web app's colors, light and dark (follows the phone setting).
+      theme: buildAppTheme(Brightness.light),
+      darkTheme: buildAppTheme(Brightness.dark),
+      themeMode: ThemeMode.system,
       home: switch (auth) {
         AuthRestoring() => const Scaffold(
           body: LoadingView(label: 'Signing in…'),

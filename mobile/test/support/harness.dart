@@ -174,3 +174,25 @@ Future<void> openJob(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('job-$jobId')));
   await tester.pumpAndSettle();
 }
+
+/// Scroll the job detail list (in 100 px steps, without a fling that could
+/// jump over a short card) until [finder] is built, then make it visible.
+Future<void> scrollJobTo(WidgetTester tester, Finder finder) async {
+  final scrollable = find.descendant(
+    of: find.byKey(const Key('job-detail')),
+    matching: find.byType(Scrollable),
+  );
+  final position = tester.state<ScrollableState>(scrollable.first).position;
+  for (var pass = 0; pass < 2 && finder.evaluate().isEmpty; pass++) {
+    if (pass == 1) position.jumpTo(0); // it may be above: search from the top
+    while (finder.evaluate().isEmpty &&
+        position.pixels < position.maxScrollExtent) {
+      position.jumpTo(
+        (position.pixels + 100).clamp(0, position.maxScrollExtent).toDouble(),
+      );
+      await tester.pump();
+    }
+  }
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+}

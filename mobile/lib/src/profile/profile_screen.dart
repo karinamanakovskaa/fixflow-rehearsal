@@ -78,7 +78,8 @@ class ProfileScreen extends ConsumerWidget {
         content: unsent == 0
             ? null
             : Text(
-                '$unsent note(s)/photo(s) are not on the server yet. They stay '
+                '${unsent == 1 ? '1 note or photo is' : '$unsent notes or photos are'} '
+                'not on the server yet. They stay '
                 'on this phone and are sent after you sign in again. The '
                 'saved copy of your jobs is deleted.',
                 key: const Key('logout-unsent'),

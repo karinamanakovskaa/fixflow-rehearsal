@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api_client.dart';
+import '../core/app_theme.dart';
 import '../core/time_format.dart';
 import '../core/ui_states.dart';
 import '../offline/offline_widgets.dart';
@@ -153,18 +154,8 @@ class StatusChip extends StatelessWidget {
   final String status;
 
   @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final color = switch (status) {
-      'BLOCKED' => scheme.errorContainer,
-      'IN_PROGRESS' => scheme.primaryContainer,
-      'COMPLETED' || 'CLOSED' => scheme.surfaceContainerHighest,
-      _ => scheme.secondaryContainer,
-    };
-    return Chip(
-      label: Text(statusLabel(status)),
-      backgroundColor: color,
-      visualDensity: VisualDensity.compact,
-    );
-  }
+  Widget build(BuildContext context) => LabelChip(
+    style: statusStyle(status, Theme.of(context).brightness),
+    label: statusLabel(status),
+  );
 }
