@@ -504,3 +504,162 @@ export interface CostsReport {
   materials_used_total_tyiyn: number;
   materials_used_total_display: string;
 }
+
+// ---- Admin workspace (phase 10b, WEB-04) ----
+
+export interface OrgSettings {
+  id: string;
+  name: string;
+  slug: string;
+  timezone: string;
+  currency: string;
+}
+
+/** One weekly interval in the org (or technician) time zone; 0 = Monday. Times are "HH:MM:SS". */
+export interface WeeklyInterval {
+  weekday: number;
+  start_time: string;
+  end_time: string;
+}
+
+export interface WorkingHours {
+  intervals: WeeklyInterval[];
+}
+
+export interface Holiday {
+  id: string;
+  day: string;
+  name: string;
+}
+
+export interface Member {
+  membership_id: string;
+  user_id: string;
+  email: string;
+  full_name: string;
+  role: Role;
+  is_active: boolean;
+  technician_profile_id: string | null;
+}
+
+export interface Skill {
+  id: string;
+  name: string;
+  is_active: boolean;
+}
+
+export interface AdminCategory {
+  id: string;
+  name: string;
+  description: string;
+  default_duration_minutes: number;
+  is_active: boolean;
+  required_skill_ids: string[];
+}
+
+export interface AdminTechnician {
+  id: string;
+  membership_id: string;
+  user_id: string;
+  full_name: string;
+  email: string;
+  notes: string;
+  is_active: boolean;
+  skill_ids: string[];
+  availability: WeeklyInterval[];
+}
+
+export interface TimeOff {
+  id: string;
+  technician_id: string;
+  start_at: string;
+  end_at: string;
+  reason: string;
+}
+
+export interface InventoryItem {
+  id: string;
+  code: string;
+  name: string;
+  unit: string;
+  on_hand: number;
+  reorder_threshold: number;
+  is_low_stock: boolean;
+  unit_price_tyiyn: number;
+  unit_price_display: string;
+  is_active: boolean;
+  updated_at: string;
+}
+
+export interface Restock {
+  id: string;
+  item_id: string;
+  quantity: number;
+  reason: string;
+  created_by_user_id: string;
+  created_by_name: string | null;
+  created_at: string;
+  on_hand_after: number | null;
+}
+
+export type PlanFrequency = "WEEKLY" | "MONTHLY";
+
+export interface MaintenancePlan {
+  id: string;
+  asset_id: string;
+  asset_code: string;
+  asset_name: string;
+  asset_status: AssetStatus;
+  category_id: string;
+  category_name: string;
+  title: string;
+  description: string;
+  priority: Priority;
+  first_date: string;
+  frequency: PlanFrequency;
+  is_active: boolean;
+  next_occurrence: string | null;
+  generated_count: number;
+  last_occurrence_date: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PlanRequestItem {
+  id: string;
+  occurrence_date: string;
+  title: string;
+  status: RequestStatus;
+  priority: Priority;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface GenerateResult {
+  as_of: string | null;
+  organizations: number;
+  plans_checked: number;
+  created: number;
+  already_existing: number;
+  skipped: { plan_id: string; reason: string }[];
+  created_request_ids: string[];
+}
+
+export interface AuditEvent {
+  id: string;
+  created_at: string;
+  actor_user_id: string | null;
+  actor_name: string | null;
+  action: string;
+  object_type: string;
+  object_id: string | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  request_id: string | null;
+  ip: string | null;
+}
+
+export interface AuditFacets {
+  actions: string[];
+  object_types: string[];
+}

@@ -29,8 +29,8 @@ export function navFor(role: Role): NavItem[] {
     // Technicians work in the Android app; the web shows them a pointer to it.
     return [{ href: "/", label: "Start" }];
   }
-  // Dispatcher and admin (the admin screens come in phase 10).
-  return [
+  // Dispatcher and admin share the workspace; only admins get the admin section (WEB-04).
+  const staff = [
     { href: "/", label: "Overview" },
     { href: "/requests", label: "Requests" },
     { href: "/schedule", label: "Schedule" },
@@ -38,6 +38,7 @@ export function navFor(role: Role): NavItem[] {
     { href: "/properties", label: "Properties" },
     { href: "/reports", label: "Reports" },
   ];
+  return role === "ADMIN" ? [...staff, { href: "/admin", label: "Admin" }] : staff;
 }
 
 /** The nav item of the current page: the longest href that is the path or its parent. */

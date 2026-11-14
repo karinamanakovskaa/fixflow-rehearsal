@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import { activeNavHref, navFor } from "./AppHeader";
 
 describe("navigation by role (WEB-01)", () => {
-  it("dispatcher and admin get the workspace", () => {
-    for (const role of ["DISPATCHER", "ADMIN"] as const) {
-      expect(navFor(role).map((i) => i.href)).toEqual(["/", "/requests", "/schedule", "/overdue", "/properties", "/reports"]);
-    }
+  it("dispatcher and admin get the workspace; only the admin also gets the admin section (WEB-04)", () => {
+    const workspace = ["/", "/requests", "/schedule", "/overdue", "/properties", "/reports"];
+    expect(navFor("DISPATCHER").map((i) => i.href)).toEqual(workspace);
+    expect(navFor("ADMIN").map((i) => i.href)).toEqual([...workspace, "/admin"]);
   });
 
   it("customer keeps the customer area; technician only the start page", () => {

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import AdminCtx, DbSession, StaffCtx
 from app.schemas import reports as s
-from app.schemas.audit import AuditEventOut
+from app.schemas.audit import AuditEventOut, AuditFacetsOut
 from app.schemas.common import Page, PageParams, page_params
 from app.services import audit_feed, reports
 
@@ -71,6 +71,12 @@ def costs(ctx: StaffCtx, db: DbSession, f: ReportFilters) -> s.CostsReport:
     """Approved estimate totals and used material cost in the period, integer tyiyn
     (REPORT-04). Approved estimates are not received payments."""
     return reports.costs(db, ctx, f)
+
+
+@router.get("/audit-events/facets", response_model=AuditFacetsOut)
+def audit_facets(ctx: AdminCtx, db: DbSession) -> AuditFacetsOut:
+    """Distinct actions and object types of this organization's feed (for filters). Admins only."""
+    return audit_feed.facets(db, ctx)
 
 
 @router.get("/audit-events", response_model=Page[AuditEventOut])

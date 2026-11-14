@@ -826,3 +826,70 @@ Sign in as `dispatcher.a@demo.fixflow.local` (`demo-pass-2026`).
 4. Live reconnect: keep Reports open, `docker compose restart backend`, wait ~10 s, assign a visit in
    another tab → the numbers update without reloading the page.
 5. Narrow window (375 px): charts shrink, no page-wide horizontal scroll.
+
+## Phase 10b — web admin workspace (2026-11-14)
+
+### Automated checks (real output, shortened)
+
+```
+$ cd backend && uv run ruff check . && uv run ruff format --check . && uv run ty check . && uv run pytest -q
+All checks passed!
+149 files already formatted
+All checks passed!
+906 passed, 1 warning in 248.40s (0:04:08)
+
+$ cd web && bun run lint && bun run typecheck && bun run test:ci && bun run build
+$ eslint . --max-warnings=0
+✓ Types generated successfully
+ Test Files  25 passed (25)
+      Tests  99 passed (99)
+Route (app): … /admin, /admin/audit, /admin/catalog, /admin/inventory, /admin/maintenance, /admin/staff … (20 routes)
+```
+
+New tests: backend `test_audit_feed.py::test_facets_list_own_org_values_only`,
+`::test_only_admins_can_read_facets`; web `features/admin/`: `AdminAccess.test.tsx` (menu item only
+for admins; dispatcher, technician and customer see "No access" and no request is sent),
+`InventoryPage.test.tsx` (restock → list and history refresh; 422 under the quantity; 409 code taken
+under the code; som → tyiyn), `StaffPage.test.tsx` (disable asks first, cancel sends nothing, the
+list then shows "Disabled"; 409 LAST_ADMIN next to the role; 409 MEMBERSHIP_EXISTS under the email),
+`MaintenancePage.test.tsx` (disable → list refreshed; "Generate now" with an Idempotency-Key and
+result counts), `SettingsPage.test.tsx` (SLA warning before a holiday, 409 HOLIDAY_EXISTS under the
+date; working hours confirmed and sent), `WeeklyIntervalsEditor.test.tsx` (overlap and end-before-
+start blocked, touching intervals allowed), `AuditPage.test.tsx` (URL filters sent, a new filter goes
+back to page one, impossible period not sent), `PropertyCustomer.test.tsx` (admin links a property to
+an active customer; a dispatcher never requests the member list). The existing `AppHeader.test.tsx` expectation was
+updated: the admin menu is now the dispatcher menu plus `/admin`.
+
+Mutation check: with the refresh after a restock removed (`onDone={() => undefined}`),
+`InventoryPage.test.tsx` fails ("after a restock the list and the history refresh…"); restored, it passes.
+
+### API against the running stack
+
+`docker compose up --build -d backend web`, demo data. As `admin.a`: `GET /audit-events/facets` 200
+(`assignment.created`, `estimate.approved`, …), `/admin/settings` 200 (Asia/Bishkek),
+`/admin/members?role=CUSTOMER&is_active=true` 200, `/inventory/items?low_stock=true` 200
+(`EL-CB16` 2 ≤ 5), `/maintenance-plans` 200, `/admin/technicians` 200. As `dispatcher.a`:
+`GET /audit-events/facets` 403. Web `/admin`, `/admin/staff`, `/admin/inventory`, `/admin/audit` 200.
+
+### Manual browser check (to do by the project owner)
+
+Sign in as `admin.a@demo.fixflow.local` (`demo-pass-2026`), click "Admin".
+
+1. Settings: add a holiday → a warning about SLA recalculation → confirm → it is in the list. Add
+   the same date again → red text under "Date". Add a Saturday interval → "Save working hours" →
+   warning → confirm.
+2. Staff: disable a customer → confirmation → "Disabled". Try to change your own role while you are
+   the only admin → red text next to the role. Open a technician: tick a skill → "Save skills";
+   add time off for tomorrow.
+3. Categories & skills: add a skill, add a category with that skill; adding the same name again →
+   red text under "Name".
+4. Inventory: tick "Low stock only" (the address bar changes); "Restock" an item with 10 and a reason
+   → the number on hand grows, "Restock history" shows the new line. New item with an existing code
+   → red text under "Code".
+5. Maintenance plans: create a plan for active equipment, open "Generated requests", "Generate now"
+   (twice: the second time 0 new), "Disable" → the plan disappears from the active list.
+6. Audit: the actions from steps 1-5 are at the top; filter by action and by your name, page through.
+7. Properties → a property → "Customer": choose a customer → toast; sign in as that customer → the
+   property is available for new requests.
+8. Sign in as `dispatcher.a`: no "Admin" in the menu; open `/admin/staff` by hand → "No access".
+9. Keyboard only: Tab through Staff and Inventory, open and cancel a confirmation with Enter/Escape.

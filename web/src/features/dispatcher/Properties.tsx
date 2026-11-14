@@ -22,7 +22,7 @@ import {
   propertyFormSchema,
   type PropertyFormValues,
 } from "@/lib/schemas";
-import type { AssetOut, Page, PropertyOut } from "@/lib/types";
+import type { AssetOut, Member, Page, PropertyOut } from "@/lib/types";
 import { useSession } from "@/providers/session";
 
 import { ASSET_STATUS_LABELS, ErrorCard, PageTitle, Pager } from "./common";
@@ -187,7 +187,7 @@ function PropertyForm({ orgId, property, onDone }: { orgId: string; property: Pr
 /** ASSET-01/02: one property, its equipment, and new equipment. */
 export function PropertyPage() {
   const { id } = useParams<{ id: string }>();
-  const { orgId } = useSession();
+  const { orgId, membership } = useSession();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [addingAsset, setAddingAsset] = useState(false);
@@ -242,7 +242,15 @@ export function PropertyPage() {
               <dt className="text-muted-foreground">Access</dt>
               <dd className="whitespace-pre-wrap">{p.access_instructions || "—"}</dd>
               <dt className="text-muted-foreground">Customer</dt>
-              <dd>{p.customer_membership_id ? "Linked to a customer" : "No customer linked (set by an admin)"}</dd>
+              <dd>
+                {membership?.role === "ADMIN" ? (
+                  <CustomerLink orgId={orgId} property={p} />
+                ) : p.customer_membership_id ? (
+                  "Linked to a customer"
+                ) : (
+                  "No customer linked (set by an admin)"
+                )}
+              </dd>
             </dl>
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => setEditing(true)}>
@@ -380,5 +388,70 @@ function AssetForm({ orgId, propertyId, onDone }: { orgId: string; propertyId: s
         </Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * Admin only: link the property to a customer of this org (ASSET-01). The choice is the
+ * active members with role CUSTOMER; the server checks the role again.
+ */
+function CustomerLink({ orgId, property }: { orgId: string; property: PropertyOut }) {
+  const queryClient = useQueryClient();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const customers = useQuery({
+    queryKey: queryKeys.memberList(orgId, { role: "CUSTOMER", is_active: true, limit: 100 }),
+    queryFn: ({ signal }) =>
+      apiFetch<Page<Member>>("/admin/members", { orgId, signal, query: { role: "CUSTOMER", is_active: true, limit: 100 } }),
+  });
+  const current = property.customer_membership_id ?? "";
+  const known = customers.data?.items.some((m) => m.membership_id === current) ?? false;
+  const change = async (value: string) => {
+    setSaving(true);
+    setError(null);
+    try {
+      const saved = await apiFetch<PropertyOut>(`/properties/${property.id}`, {
+        method: "PATCH",
+        orgId,
+        body: { customer_membership_id: value || null },
+      });
+      queryClient.setQueryData(queryKeys.property(orgId, saved.id), saved);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.properties(orgId) });
+      toast.success(value ? "Customer linked" : "Customer unlinked");
+    } catch (err) {
+      setError(messageFor(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor="prop-customer" className="sr-only">
+        Customer
+      </label>
+      <Select
+        id="prop-customer"
+        className="max-w-sm"
+        value={current}
+        disabled={saving || customers.isPending}
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? "prop-customer-error" : undefined}
+        onChange={(e) => void change(e.target.value)}
+      >
+        <option value="">No customer</option>
+        {current && customers.data && !known ? <option value={current}>Disabled or former customer</option> : null}
+        {customers.data?.items.map((m) => (
+          <option key={m.membership_id} value={m.membership_id}>
+            {m.full_name} ({m.email})
+          </option>
+        ))}
+      </Select>
+      {customers.isError ? <span className="text-sm text-destructive">{messageFor(customers.error)}</span> : null}
+      {error ? (
+        <p id="prop-customer-error" role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
   );
 }

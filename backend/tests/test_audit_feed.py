@@ -143,3 +143,25 @@ def test_real_admin_change_appears_in_the_feed(env: Env) -> None:
     assert item["request_id"]  # X-Request-ID of the API call is kept
     stored = env.db.scalars(select(AuditEvent).where(AuditEvent.action == "pm_plan.created")).all()
     assert [str(e.id) for e in stored] == [item["id"]]
+
+
+def test_facets_list_own_org_values_only(env: Env) -> None:
+    seed_events(env)
+    resp = env.get("/audit-events/facets", env.admin)
+    assert resp.status_code == 200, resp.text
+    # "auth.login_failed" (no org) and org B's values never appear.
+    assert resp.json() == {
+        "actions": [
+            "category.created",
+            "category.updated",
+            "member.role_changed",
+            "request.triage_updated",
+            "sla.escalated",
+        ],
+        "object_types": ["membership", "service_category", "service_request"],
+    }
+
+
+def test_only_admins_can_read_facets(env: Env) -> None:
+    for hdrs in (env.dispatcher, env.technician, env.customer):
+        assert env.get("/audit-events/facets", hdrs).status_code == 403

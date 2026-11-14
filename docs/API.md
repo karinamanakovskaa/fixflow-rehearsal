@@ -516,6 +516,7 @@ integer tyiyn (KGS). Methodology: `docs/PRODUCT_DECISIONS.md` → "Reports (phas
 
 | Method | Path | Who | Notes |
 |---|---|---|---|
+| GET | `/audit-events/facets` | ADMIN | values for the feed filters: `{actions: [...], object_types: [...]}`, the distinct values present in this org's feed, sorted (events without an org never appear) |
 | GET | `/audit-events` | ADMIN | this org's immutable audit events, newest first, paginated. Filters: `actor_user_id`, `action` (exact), `object_type`, `object_id`, `date_from`, `date_to` (org-local, inclusive). Item: `{id, created_at, actor_user_id, actor_name, action, object_type, object_id, before, after, request_id, ip}` |
 
 ## Notifications (phase 5b)

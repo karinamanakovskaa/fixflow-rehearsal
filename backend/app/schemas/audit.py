@@ -19,3 +19,10 @@ class AuditEventOut(BaseModel):
     after: dict[str, Any] | None
     request_id: str | None
     ip: str | None
+
+
+class AuditFacetsOut(BaseModel):
+    """Distinct values present in this organization's feed, for filter drop-downs."""
+
+    actions: list[str]
+    object_types: list[str]

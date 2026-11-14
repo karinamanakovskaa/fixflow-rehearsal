@@ -565,10 +565,10 @@ overdue and escalated: two SUBMITTED HIGH ones, one TRIAGED, two HIGH rework req
 
 ## Web: dispatcher workspace (phase 9)
 
-### Admins use the dispatcher workspace for now
+### Admins use the dispatcher workspace too
 Dispatchers and admins get the same workspace (overview, requests, schedule, overdue queue,
-properties). The admin screens (WEB-04) come in phase 10. Technicians see a pointer to the
-Android app; the server rejects their staff calls anyway (403).
+properties). Admins also get the admin section (WEB-04, phase 10b). Technicians see a pointer to
+the Android app; the server rejects their staff calls anyway (403).
 
 ### List state lives in the URL
 Search, every filter, the sort and the page of the staff request list are URL query parameters
@@ -602,8 +602,9 @@ fields. A new version copies the current sent version (including stock item link
 
 ### Properties without an owner
 Dispatchers create and edit properties and equipment. Linking a property to a customer needs the
-member list, which is an admin screen (phase 10); until then the property page says whether a
-customer is linked.
+member list, which only admins can read. Since phase 10b an admin picks the customer on the
+property page (see "Web: admin workspace"); a dispatcher still sees only whether a customer is
+linked.
 
 ## Smart Slot Finder and reports (phase 10a)
 
@@ -669,3 +670,55 @@ The SSE stream sends `ready` on every (re)connection; the web then refetches eve
 org, so anything missed while disconnected is read again from the server. When the browser gives
 up reconnecting, the web opens a new stream after 10 s. `request.changed` also refreshes the
 slot suggestions and the reports.
+
+## Web: admin workspace (phase 10b)
+
+### One "Admin" section, for admins only
+Admins keep the dispatcher workspace and get one more top menu item, "Admin" (`/admin`), with its
+own sub-menu: Settings, Staff, Categories & skills, Inventory, Maintenance plans, Audit. SLA
+reports stay on `/reports`, shared with dispatchers. Other roles do not see the menu item and an
+`/admin/...` URL shows "No access" without loading anything. That is only a convenience: every
+admin endpoint answers 403 to other roles on the server.
+
+Dispatchers may create maintenance plans and read stock through the API (PM-01, INV-01), but the
+web screens for both live in the admin section, so the dispatcher menu stays focused on the daily
+queue. This can be opened up later without server changes.
+
+### Warning before the SLA calendar changes
+Saving working hours, changing the time zone, and adding or removing a holiday all recalculate the
+SLA deadlines of every open request on the server (ORG-02). The web asks first: "SLA deadlines of
+all open requests will be recalculated with the new calendar. Requests may become at risk or
+overdue." After saving, request lists and the overdue queue are fetched again; a time zone change
+also reloads `/me`, so the header and every date use the new zone.
+
+### Errors at the field
+A 422 field error is shown under the field it belongs to (by `loc`), and so are the 409 conflicts
+that clearly belong to one field: a taken item code, skill or category name, an existing holiday
+date, an existing member or account email, and "last admin" next to the role control. Other errors
+are shown above the form's buttons. Dangerous or far-reaching actions are confirmed: disabling a
+member, stopping new jobs for a technician, deactivating a skill, category or item, removing a
+holiday or time off, disabling a plan, and "Generate now".
+
+### Disabling instead of deleting
+The admin screens never delete referenced data. Members, technicians, skills, categories, items and
+plans are disabled (`is_active=false`); history, requests and audit rows stay. Only holidays and
+time-off periods can be removed, and the server keeps both changes in the audit log.
+
+### Restocks are not idempotent by key
+`POST /inventory/items/{id}/restocks` has no client command id (API-03 makes it mandatory only for
+notes, attachments and material usage). The web guards against double submission instead: the
+button is disabled while the request is in flight, and the dialog closes only after the server
+answered.
+
+### Audit filter values come from the server
+`GET /audit-events` filters by an exact action name. So that an admin does not have to guess names
+like `member.role_changed`, `GET /audit-events/facets` (admin only) returns the distinct actions
+and object types that exist in this organization's feed. The filters (who, action, object type,
+date range) and the page are kept in the URL; a "To" date before "From" is shown as an error
+without calling the server.
+
+### Customers for a property
+The customer picker on the property page lists the active members with role CUSTOMER
+(`GET /admin/members?role=CUSTOMER&is_active=true`, first 100). "No customer" unlinks
+(`customer_membership_id: null`). If the current customer was disabled meanwhile, the picker shows
+"Disabled or former customer" instead of hiding the link. The server checks the role again.

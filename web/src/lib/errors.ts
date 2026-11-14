@@ -57,6 +57,17 @@ const MESSAGES: Record<string, string> = {
   NO_CHANGES: "Nothing changed: choose a different category or priority.",
   CATEGORY_INACTIVE: "This category is switched off.",
   CATEGORY_NOT_FOUND: "This category does not exist.",
+  // Admin workspace (phase 10b).
+  LAST_ADMIN: "The organization must keep at least one active admin.",
+  MEMBERSHIP_EXISTS: "This person is already a member of this organization.",
+  USER_EXISTS: "An account with this email already exists.",
+  SKILL_EXISTS: "A skill with this name already exists.",
+  CATEGORY_EXISTS: "A category with this name already exists.",
+  HOLIDAY_EXISTS: "This day is already a holiday.",
+  ITEM_CODE_TAKEN: "Another stock item already has this code.",
+  STOCK_LIMIT: "The stock level would exceed the allowed maximum.",
+  ASSET_NOT_ACTIVE: "Maintenance can be planned only for active equipment.",
+  INVALID_PERIOD: "The start date must not be after the end date.",
 };
 
 /** Reasons the server gave with an assignment error (`details.rejections[].message`). */

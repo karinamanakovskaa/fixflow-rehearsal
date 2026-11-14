@@ -16,7 +16,7 @@ from app.core.context import OrgContext
 from app.core.errors import ApiError
 from app.domain.availability import local_day_bounds_utc
 from app.models import AuditEvent, User
-from app.schemas.audit import AuditEventOut
+from app.schemas.audit import AuditEventOut, AuditFacetsOut
 from app.schemas.common import Page, PageParams
 from app.services.common import count_and_page
 
@@ -77,3 +77,15 @@ def list_events(
         for e, name in db.execute(paged).all()
     ]
     return Page(items=items, total=total, limit=page.limit, offset=page.offset)
+
+
+def facets(db: Session, ctx: OrgContext) -> AuditFacetsOut:
+    """Every action and object type that occurs in this org's feed, sorted."""
+    in_org = AuditEvent.organization_id == ctx.org_id
+    actions = db.scalars(
+        select(AuditEvent.action).where(in_org).distinct().order_by(AuditEvent.action)
+    ).all()
+    object_types = db.scalars(
+        select(AuditEvent.object_type).where(in_org).distinct().order_by(AuditEvent.object_type)
+    ).all()
+    return AuditFacetsOut(actions=list(actions), object_types=list(object_types))
