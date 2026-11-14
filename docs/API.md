@@ -96,7 +96,8 @@ curl -s -X POST http://localhost:8000/api/v1/requests/224a099b-4186-4ff9-b2b3-f8
 HTTP 201
 {"id":"224a099b-4186-4ff9-b2b3-f87662ab2471","status":"SCHEDULED",
  "current_assignment":{"id":"cad69648-b8d5-4c86-8bba-b1a60364d563","technician_id":"b1fcc46b-683c-547d-92ea-9663cd8cab26",
-   "technician_name":"Timur Technician","start_at":"2027-01-12T05:00:00Z","end_at":"2027-01-12T06:30:00Z","status":"SCHEDULED"}, …}
+   "technician_name":"Timur Technician","start_at":"2027-01-12T05:00:00Z","end_at":"2027-01-12T06:30:00Z","status":"SCHEDULED",
+   "has_completion_photo":false}, …}
 ```
 
 The same command sent again with the same `Idempotency-Key` (a retry after a timeout) returns
@@ -428,6 +429,8 @@ Request details have `attachments` (visible files), notes have `attachments`, th
 `FILE_ADDED` entries. Completing a request (`IN_PROGRESS → COMPLETED`) needs at least one
 `EVIDENCE` photo, or an attachment of the technician's note, uploaded by the assigned technician
 during the current visit → else `422 COMPLETION_PHOTO_REQUIRED` (LIFE-05).
+`GET /requests/{id}` reports the same check as `current_assignment.has_completion_photo`, so the
+mobile app can tell the technician before sending `COMPLETED`; the server still re-checks.
 
 ```console
 curl -H "Authorization: Bearer $T" -H "X-Org-Id: $ORG" \

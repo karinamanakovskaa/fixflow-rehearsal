@@ -81,6 +81,9 @@ class AssignmentRef(BaseModel):
     start_at: datetime
     end_at: datetime
     status: str
+    # LIFE-05: the assigned technician already added a photo during this visit, so the
+    # completion photo rule is met (the same check the server runs on COMPLETED).
+    has_completion_photo: bool
 
 
 class RequestListItem(BaseModel):

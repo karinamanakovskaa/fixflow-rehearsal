@@ -350,6 +350,7 @@ def _assignment_ref(db: Session, assignment: Assignment | None) -> s.AssignmentR
         start_at=assignment.start_at,
         end_at=assignment.end_at,
         status=assignment.status,
+        has_completion_photo=files.has_completion_photo(db, assignment),
     )
 
 

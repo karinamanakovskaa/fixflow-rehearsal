@@ -76,3 +76,22 @@ def test_photo_of_an_earlier_visit_does_not_count_after_rework(env: Env) -> None
     assert resp.json()["error"]["code"] == "COMPLETION_PHOTO_REQUIRED"
     env.work_photo(req.id)
     assert _complete(env, req).status_code == 200
+
+
+def _photo_flag(env: Env, req: Any) -> bool:
+    data = env.get(f"/requests/{req.id}", env.technician).json()
+    return data["current_assignment"]["has_completion_photo"]
+
+
+def test_detail_reports_whether_the_completion_photo_exists(env: Env) -> None:
+    """The mobile app checks the photo rule before sending COMPLETED; the flag must be the
+    server's own verdict (customer photos and unclaimed note uploads do not count)."""
+    req = _in_progress(env)
+    assert _photo_flag(env, req) is False
+    assert env.upload(req.id, env.customer, png(), kind="REQUEST").status_code == 201
+    assert _photo_flag(env, req) is False
+    assert env.upload(req.id, env.technician, png()).status_code == 201
+    assert _photo_flag(env, req) is False
+    env.work_photo(req.id)
+    assert _photo_flag(env, req) is True
+    assert _complete(env, req).status_code == 200
