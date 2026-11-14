@@ -1,11 +1,12 @@
 "use client";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { BellRing } from "lucide-react";
+import { BellRing, CheckCircle2 } from "lucide-react";
 import Link from "next/link";
 
+import { EmptyState } from "@/components/EmptyState";
 import { PriorityBadge, StatusBadge } from "@/components/StatusBadge";
-import { Card, Skeleton } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/card";
 import { useUrlState } from "@/hooks/useUrlState";
 import { apiFetch } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
@@ -52,9 +53,7 @@ export function OverdueQueue() {
       {isError ? <ErrorCard error={error} onRetry={() => void refetch()} /> : null}
       {isPending ? <Skeleton className="h-40" aria-label="Loading the queue" /> : null}
       {data && data.items.length === 0 ? (
-        <Card>
-          <p className="text-sm">Nothing is overdue right now.</p>
-        </Card>
+        <EmptyState icon={CheckCircle2} title="Nothing is overdue right now." hint="Requests that miss their SLA deadline appear here." />
       ) : null}
       {data && data.items.length > 0 ? (
         <ul className="flex flex-col gap-2" aria-label="Overdue requests">

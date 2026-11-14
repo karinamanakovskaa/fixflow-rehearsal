@@ -28,6 +28,7 @@ import {
 import type { Asset, Category, FileOut, Page, Property, RequestDetail } from "@/lib/types";
 import { newCommandId } from "@/lib/utils";
 import { useSession } from "@/providers/session";
+import { PageTitle } from "@/features/dispatcher/common";
 
 export const DRAFT_KEY = "fixflow.newRequestDraft";
 
@@ -295,7 +296,7 @@ export function NewRequestForm() {
       className="flex flex-col gap-5"
       aria-busy={busy}
     >
-      <h1 className="text-2xl font-semibold tracking-tight">New request</h1>
+      <PageTitle>New request</PageTitle>
       <p className="text-sm text-muted-foreground">
         Fields marked <span aria-hidden="true">*</span>
         <span className="sr-only">with an asterisk</span> are required. Times are in {timeZone}.

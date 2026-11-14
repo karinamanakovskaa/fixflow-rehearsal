@@ -1,13 +1,15 @@
 "use client";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { X } from "lucide-react";
+import { Inbox, SearchX, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
+import { EmptyState } from "@/components/EmptyState";
 import { PriorityBadge, SlaBadge, StatusBadge } from "@/components/StatusBadge";
+import { VisitResponseBadge } from "@/components/VisitResponseBadge";
 import { Button } from "@/components/ui/button";
-import { Card, Skeleton } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/card";
 import { Input, Label, Select } from "@/components/ui/form-controls";
 import { useUrlState } from "@/hooks/useUrlState";
 import { apiFetch } from "@/lib/api";
@@ -47,6 +49,13 @@ const SLA_OPTIONS: Record<string, { label: string; values: string[] }> = {
   OVERDUE: { label: "Overdue", values: ["OVERDUE"] },
 };
 
+// Phase 14: the customer's answer to the planned visit (server filter `visit_response`).
+export const VISIT_RESPONSE_OPTIONS: Record<string, string> = {
+  CANNOT_ATTEND: "Asks to reschedule",
+  CONFIRMED: "Customer confirmed",
+  NONE: "No answer yet",
+};
+
 function sameSet(a: string[], b: string[]) {
   return a.length === b.length && a.every((v) => b.includes(v));
 }
@@ -64,6 +73,7 @@ export function StaffRequestList() {
   const categoryId = url.get("category_id");
   const propertyId = url.get("property_id");
   const technicianId = url.get("technician_id");
+  const visitResponse = VISIT_RESPONSE_OPTIONS[url.get("visit_response")] ? url.get("visit_response") : "";
   const sort = SORT_OPTIONS[url.get("sort")] ? url.get("sort") : DEFAULT_SORT;
   const offset = Math.max(0, Number.parseInt(url.get("offset") || "0", 10) || 0);
   const [search, setSearch] = useState(q);
@@ -76,6 +86,7 @@ export function StaffRequestList() {
     category_id: categoryId || undefined,
     property_id: propertyId || undefined,
     technician_id: technicianId || undefined,
+    visit_response: visitResponse || undefined,
     sort,
     limit: PAGE_SIZE,
     offset,
@@ -105,7 +116,7 @@ export function StaffRequestList() {
       ? ""
       : (Object.entries(SLA_OPTIONS).find(([, o]) => sameSet(o.values, slaStatuses))?.[0] ?? "custom");
   const filtered =
-    Boolean(q) || statuses.length > 0 || slaStatuses.length > 0 || Boolean(priority || categoryId || propertyId || technicianId);
+    Boolean(q) || statuses.length > 0 || slaStatuses.length > 0 || Boolean(priority || categoryId || propertyId || technicianId || visitResponse);
 
   const data = list.data;
   return (
@@ -197,6 +208,19 @@ export function StaffRequestList() {
             </option>
           ))}
         </FilterSelect>
+        <FilterSelect
+          id="f-visit-response"
+          label="Customer answer"
+          value={visitResponse}
+          onChange={(v) => url.set({ visit_response: v })}
+        >
+          <option value="">Any answer</option>
+          {Object.entries(VISIT_RESPONSE_OPTIONS).map(([key, label]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+        </FilterSelect>
         <FilterSelect id="f-sort" label="Sort" value={sort} onChange={(v) => url.set({ sort: v === DEFAULT_SORT ? null : v })}>
           {Object.entries(SORT_OPTIONS).map(([key, label]) => (
             <option key={key} value={key}>
@@ -238,9 +262,24 @@ export function StaffRequestList() {
       ) : null}
 
       {data && data.items.length === 0 ? (
-        <Card>
-          <p className="text-sm">{filtered ? "No requests match the filters." : "There are no requests yet."}</p>
-        </Card>
+        <EmptyState
+          icon={filtered ? SearchX : Inbox}
+          title={filtered ? "No requests match the filters." : "There are no requests yet."}
+          hint={filtered ? "Change or reset the filters to see more." : "New customer requests appear here."}
+          action={
+            filtered ? (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setSearch("");
+                  url.clear();
+                }}
+              >
+                Show all requests
+              </Button>
+            ) : undefined
+          }
+        />
       ) : null}
 
       {data && data.items.length > 0 ? (
@@ -262,6 +301,9 @@ export function StaffRequestList() {
                     {r.technician_name ? `Technician: ${r.technician_name}` : "No technician"}
                     {r.duplicate_of_id ? " · Duplicate" : ""}
                   </span>
+                  {r.visit_response ? (
+                    <VisitResponseBadge answer={r.visit_response} timeZone={timeZone} className="w-fit" />
+                  ) : null}
                 </div>
                 <div className="flex flex-col gap-1.5 md:items-end">
                   <div className="flex flex-wrap gap-1.5 md:justify-end">

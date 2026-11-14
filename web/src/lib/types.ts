@@ -61,6 +61,18 @@ export interface AssetRef {
   status: "ACTIVE" | "OUT_OF_SERVICE" | "RETIRED";
 }
 
+export type VisitResponse = "CONFIRMED" | "CANNOT_ATTEND";
+
+/** Phase 14: the customer's answer to one planned visit. */
+export interface VisitAnswer {
+  response: VisitResponse;
+  responded_at: string;
+  /** CANNOT_ATTEND only: the new window the customer asks for. */
+  window_start_at: string | null;
+  window_end_at: string | null;
+  comment: string | null;
+}
+
 export interface RequestListItem {
   id: string;
   title: string;
@@ -70,6 +82,10 @@ export interface RequestListItem {
   property: PropertyRef;
   asset: AssetRef | null;
   technician_name: string | null;
+  /** Phase 14: the active visit and the customer's answer to it. */
+  visit_start_at?: string | null;
+  visit_end_at?: string | null;
+  visit_response?: VisitAnswer | null;
   duplicate_of_id: string | null;
   sla_status: SlaStatus;
   sla_due_at: string | null;
@@ -87,6 +103,7 @@ export type AllowedActionName =
   | "add_note"
   | "use_material"
   | "decide_estimate"
+  | "respond_visit"
   | "rate";
 
 export interface AllowedAction {
@@ -165,6 +182,8 @@ export interface RequestDetail {
     start_at: string;
     end_at: string;
     status: string;
+    /** Phase 14: null = the customer has not answered this visit yet. */
+    customer_response?: VisitAnswer | null;
   } | null;
   /** Latest COMPLETED visit, given only when there is no active one. */
   last_visit?: {
@@ -359,6 +378,7 @@ export interface ScheduleAssignment {
   end_at: string;
   timezone: string;
   conflicts: string[];
+  customer_response?: VisitAnswer | null;
 }
 
 export interface TechnicianSchedule {

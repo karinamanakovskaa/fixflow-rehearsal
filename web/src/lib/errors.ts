@@ -35,6 +35,9 @@ const MESSAGES: Record<string, string> = {
   ASSIGNMENT_REJECTED:
     "This technician cannot take the visit any more. The candidate list is refreshed with the current reasons.",
   NOTHING_TO_RESCHEDULE: "Only a visit that has not started yet can be rescheduled.",
+  // Customer visit confirmation (phase 14).
+  VISIT_CHANGED: "The visit was moved or removed meanwhile. The page shows the current visit now.",
+  VISIT_ALREADY_STARTED: "The visit time has already come. Please write a message to the dispatcher instead.",
   USE_ASSIGNMENT_ENDPOINT: "Assign a technician to schedule the request.",
   START_IN_PAST: "The visit cannot start in the past.",
   END_BEFORE_START: "The visit must end after it starts.",

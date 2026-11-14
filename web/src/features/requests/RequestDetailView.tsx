@@ -7,11 +7,19 @@ import { useParams } from "next/navigation";
 import { toast } from "sonner";
 
 import { PriorityBadge, SlaBadge, StatusBadge } from "@/components/StatusBadge";
+import { VisitResponseBadge } from "@/components/VisitResponseBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardTitle, Skeleton } from "@/components/ui/card";
 import { ApiError, apiFetch, fileUrl } from "@/lib/api";
 import { messageFor } from "@/lib/errors";
-import { formatDateTime, formatTimeRange, formatWorkingDuration, plural, STATUS_LABELS } from "@/lib/format";
+import {
+  formatDateTime,
+  formatTimeRange,
+  formatVisitWindow,
+  formatWorkingDuration,
+  plural,
+  STATUS_LABELS,
+} from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import { AssignmentPanel } from "@/features/dispatcher/AssignmentPanel";
 import { invalidateRequestViews, isStaff } from "@/features/dispatcher/common";
@@ -23,6 +31,7 @@ import { useSession } from "@/providers/session";
 import { EstimatePanel } from "./EstimatePanel";
 import { Messages } from "./Messages";
 import { RequestActions, type RatingInput, type TransitionInput } from "./RequestActions";
+import { VisitResponsePanel } from "./VisitResponsePanel";
 
 /** REQ-05/WEB-02: everything about one request and what the current user may do. */
 export function RequestDetailView() {
@@ -131,6 +140,16 @@ export function RequestDetailView() {
         hiddenTargets={staff && visit ? ["TRIAGED"] : []}
       />
 
+      {isCustomer && orgId ? (
+        <VisitResponsePanel
+          orgId={orgId}
+          request={req}
+          canRespond={can("respond_visit")}
+          timeZone={timeZone}
+          onChanged={afterChange}
+        />
+      ) : null}
+
       {staff && orgId ? (
         <>
           <TriagePanel
@@ -210,6 +229,14 @@ export function RequestDetailView() {
                   : lastVisit
                     ? `${lastVisit.technician_name}, ${formatTimeRange(lastVisit.start_at, lastVisit.end_at, timeZone)} · Completed`
                     : "Not scheduled yet"}
+                {!isCustomer && visit?.customer_response ? (
+                  <span className="mt-1 flex flex-col items-start gap-1">
+                    <VisitResponseBadge answer={visit.customer_response} timeZone={timeZone} />
+                    {visit.customer_response.comment ? (
+                      <span className="text-xs text-muted-foreground">“{visit.customer_response.comment}”</span>
+                    ) : null}
+                  </span>
+                ) : null}
               </dd>
               <dt className="text-muted-foreground">Created</dt>
               <dd>
@@ -322,6 +349,8 @@ const KIND_TEXT: Record<string, string> = {
   PRIORITY_CHANGED: "Priority",
   CATEGORY_CHANGED: "Category",
   TRIAGE_UPDATED: "Triage",
+  VISIT_CONFIRMED: "Visit confirmed",
+  VISIT_RESCHEDULE_ASKED: "Reschedule asked",
 };
 
 function Timeline({ entries, timeZone }: { entries: TimelineEntry[]; timeZone: string }) {
@@ -335,7 +364,9 @@ function Timeline({ entries, timeZone }: { entries: TimelineEntry[]; timeZone: s
           const summary =
             e.kind === "STATUS_CHANGED" && typeof d.to_status === "string"
               ? `Status: ${STATUS_LABELS[d.to_status] ?? d.to_status}`
-              : e.summary;
+              : e.kind === "VISIT_RESCHEDULE_ASKED" && typeof d.window_start_at === "string" && typeof d.window_end_at === "string"
+                ? `Asked to reschedule: ${formatVisitWindow(d.window_start_at, d.window_end_at, timeZone)}`
+                : e.summary;
           return (
             <li key={`${e.at}-${i}`} className="text-sm">
               <p className="text-xs text-muted-foreground">

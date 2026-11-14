@@ -155,3 +155,28 @@ export const assetFormSchema = z.object({
   notes: z.string().trim().max(5000, "At most 5000 characters"),
 });
 export type AssetFormValues = z.infer<typeof assetFormSchema>;
+
+/** Phase 14: "this visit does not suit me" — a new window is required, a comment is optional. */
+export const visitRescheduleSchema = z
+  .object({
+    preferred_start_at: z
+      .string()
+      .min(1, "Give the start of the time that suits you")
+      .regex(LOCAL_DATE_TIME, LOCAL_DATE_TIME_MESSAGE),
+    preferred_end_at: z
+      .string()
+      .min(1, "Give the end of the time that suits you")
+      .regex(LOCAL_DATE_TIME, LOCAL_DATE_TIME_MESSAGE),
+    comment: z.string().trim().max(COMMENT_MAX, `At most ${COMMENT_MAX} characters`),
+  })
+  .superRefine((v, ctx) => {
+    if (
+      LOCAL_DATE_TIME.test(v.preferred_start_at) &&
+      LOCAL_DATE_TIME.test(v.preferred_end_at) &&
+      v.preferred_end_at <= v.preferred_start_at
+    ) {
+      ctx.addIssue({ code: "custom", path: ["preferred_end_at"], message: "The end must be after the start" });
+    }
+  });
+
+export type VisitRescheduleValues = z.infer<typeof visitRescheduleSchema>;

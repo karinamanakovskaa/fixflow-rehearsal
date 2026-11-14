@@ -1,9 +1,11 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ChevronLeft, ChevronRight, Plane } from "lucide-react";
+import { AlertTriangle, CalendarCheck2, CalendarX2, ChevronLeft, ChevronRight, Plane, Users } from "lucide-react";
 import Link from "next/link";
 
+import { EmptyState } from "@/components/EmptyState";
+import { visitAnswerText } from "@/components/VisitResponseBadge";
 import { Button } from "@/components/ui/button";
 import { Badge, Card, Skeleton } from "@/components/ui/card";
 import { DateField } from "@/components/ui/date-field";
@@ -12,7 +14,7 @@ import { useUrlState } from "@/hooks/useUrlState";
 import { apiFetch } from "@/lib/api";
 import { formatDay, formatTime, plural } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
-import type { ScheduleAssignment, ScheduleOut, TechnicianSchedule, TimeOff } from "@/lib/types";
+import type { ScheduleAssignment, ScheduleOut, TechnicianSchedule, TimeOff, VisitAnswer } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/providers/session";
 
@@ -110,9 +112,11 @@ export function ScheduleView() {
       {isError ? <ErrorCard error={error} onRetry={() => void refetch()} /> : null}
       {isPending ? <Skeleton className="h-64" aria-label="Loading the schedule" /> : null}
       {data && data.technicians.length === 0 ? (
-        <Card>
-          <p className="text-sm">No technicians in this organization.</p>
-        </Card>
+        <EmptyState
+          icon={Users}
+          title="No technicians in this organization."
+          hint="An admin adds technicians on the Technicians page; their visits appear here."
+        />
       ) : null}
       {data && data.technicians.length > 0 ? (
         <Card className="overflow-x-auto p-0 sm:p-0" aria-busy={isFetching}>
@@ -151,8 +155,25 @@ function Conflicts({ a }: { a: ScheduleAssignment }) {
   );
 }
 
+/** Phase 14: the customer's answer, shown on the visit itself. */
+function VisitAnswerLine({ answer, timeZone }: { answer: VisitAnswer; timeZone: string }) {
+  const Icon = answer.response === "CONFIRMED" ? CalendarCheck2 : CalendarX2;
+  return (
+    <span
+      className={cn(
+        "flex items-start gap-1 text-xs font-medium",
+        answer.response === "CONFIRMED" ? "text-emerald-800 dark:text-emerald-200" : "text-amber-900 dark:text-amber-200",
+      )}
+    >
+      <Icon className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+      <span>{visitAnswerText(answer, timeZone)}</span>
+    </span>
+  );
+}
+
 function VisitCard({ a, timeZone, className, style }: { a: ScheduleAssignment; timeZone: string; className?: string; style?: React.CSSProperties }) {
   const s = visitStyle(a.status);
+  const answer = a.is_active ? (a.customer_response ?? null) : null;
   return (
     <Link
       href={`/requests/${a.request_id}`}
@@ -164,12 +185,13 @@ function VisitCard({ a, timeZone, className, style }: { a: ScheduleAssignment; t
         !a.is_active && "opacity-70",
         className,
       )}
-      title={`${a.request_title} · ${formatTime(a.start_at, timeZone)}–${formatTime(a.end_at, timeZone)}`}
+      title={`${a.request_title} · ${formatTime(a.start_at, timeZone)}–${formatTime(a.end_at, timeZone)}${answer ? ` · ${visitAnswerText(answer, timeZone)}` : ""}`}
     >
       <span className="font-medium">
         {formatTime(a.start_at, timeZone)}–{formatTime(a.end_at, timeZone)} · {s.label}
       </span>
       <span className="truncate">{a.request_title}</span>
+      {answer ? <VisitAnswerLine answer={answer} timeZone={timeZone} /> : null}
       <Conflicts a={a} />
     </Link>
   );

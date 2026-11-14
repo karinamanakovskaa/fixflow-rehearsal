@@ -1,20 +1,23 @@
 "use client";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { Inbox, Plus, SearchX } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
+import { EmptyState } from "@/components/EmptyState";
 import { PriorityBadge, SlaBadge, StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, Skeleton } from "@/components/ui/card";
 import { Input, Label, Select } from "@/components/ui/form-controls";
 import { apiFetch } from "@/lib/api";
 import { messageFor } from "@/lib/errors";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatVisitWindow } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import type { Page, RequestListItem } from "@/lib/types";
 import { useSession } from "@/providers/session";
+
+import { PageTitle } from "@/features/dispatcher/common";
 
 const PAGE_SIZE = 20;
 
@@ -47,17 +50,20 @@ export function RequestList() {
   const total = data?.total ?? 0;
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">{isCustomer ? "My requests" : "Requests"}</h1>
-        {isCustomer ? (
-          <Button asChild>
-            <Link href="/requests/new">
-              <Plus aria-hidden="true" />
-              New request
-            </Link>
-          </Button>
-        ) : null}
-      </div>
+      <PageTitle
+        actions={
+          isCustomer ? (
+            <Button asChild>
+              <Link href="/requests/new">
+                <Plus aria-hidden="true" />
+                New request
+              </Link>
+            </Button>
+          ) : null
+        }
+      >
+        {isCustomer ? "My requests" : "Requests"}
+      </PageTitle>
 
       <form
         role="search"
@@ -68,11 +74,11 @@ export function RequestList() {
           setQ(search.trim());
         }}
       >
-        <div className="flex flex-col gap-1">
+        <div className="flex w-full flex-col gap-1 sm:w-auto">
           <Label htmlFor="req-filter">Show</Label>
           <Select
             id="req-filter"
-            className="w-44"
+            className="w-full sm:w-44"
             value={filter}
             onChange={(e) => {
               setFilter(e.target.value);
@@ -85,7 +91,7 @@ export function RequestList() {
             <option value="done">Closed or canceled</option>
           </Select>
         </div>
-        <div className="flex min-w-48 flex-1 flex-col gap-1">
+        <div className="flex min-w-0 flex-1 basis-48 flex-col gap-1">
           <Label htmlFor="req-search">Search by number, title or address</Label>
           <Input id="req-search" value={search} maxLength={100} onChange={(e) => setSearch(e.target.value)} />
         </div>
@@ -112,11 +118,17 @@ export function RequestList() {
       ) : null}
 
       {data && data.items.length === 0 ? (
-        <Card>
-          <p className="text-sm">
-            {q || filter !== "all" ? "No requests match the filter." : "You have no requests yet."}
-          </p>
-        </Card>
+        <EmptyState
+          icon={q || filter !== "all" ? SearchX : Inbox}
+          title={q || filter !== "all" ? "No requests match the filter." : "You have no requests yet."}
+          hint={
+            q || filter !== "all"
+              ? "Try another word or show all requests."
+              : isCustomer
+                ? "When something breaks, describe it with the New request button above."
+                : undefined
+          }
+        />
       ) : null}
 
       {data && data.items.length > 0 ? (
@@ -135,6 +147,7 @@ export function RequestList() {
                   <span className="text-xs text-muted-foreground">
                     Created {formatDateTime(r.created_at, timeZone)}
                     {r.technician_name ? ` · Technician: ${r.technician_name}` : ""}
+                    {r.visit_start_at && r.visit_end_at ? ` · Visit: ${formatVisitWindow(r.visit_start_at, r.visit_end_at, timeZone)}` : ""}
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5 sm:justify-end">

@@ -19,6 +19,11 @@ interface Props {
   request: RequestDetail;
   timeZone: string;
   onChanged: (fresh: RequestDetail) => void;
+  /**
+   * Reschedule mode (phase 14): suggest a new time for the planned visit and hand the
+   * chosen one to the reschedule form (a reason is still required there) instead of booking.
+   */
+  onPick?: (s: SlotSuggestion) => void;
 }
 
 /** Plain-language lines for one suggestion (the server sends machine-readable reasons). */
@@ -48,7 +53,7 @@ export function explain(s: SlotSuggestion): { window: string; sla: string; load:
  * the reasons. "Assign" uses the normal assignment endpoint, so every rule is checked
  * again; if the slot was taken meanwhile (409) the suggestions are computed again.
  */
-export function SlotSuggestions({ orgId, request, timeZone, onChanged }: Props) {
+export function SlotSuggestions({ orgId, request, timeZone, onChanged, onPick }: Props) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
@@ -56,14 +61,24 @@ export function SlotSuggestions({ orgId, request, timeZone, onChanged }: Props) 
   // One command id per attempt: a retry after a network error cannot book twice (API-03).
   const [commandId, setCommandId] = useState(newCommandId);
 
-  const key = queryKeys.slotSuggestions(orgId, request.id);
+  const reschedule = onPick !== undefined;
+  const key = [...queryKeys.slotSuggestions(orgId, request.id), reschedule ? "reschedule" : "assign"] as const;
   const suggestions = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => apiFetch<SlotSuggestionsOut>(`/requests/${request.id}/slot-suggestions`, { orgId, signal }),
+    queryFn: ({ signal }) =>
+      apiFetch<SlotSuggestionsOut>(`/requests/${request.id}/slot-suggestions`, {
+        orgId,
+        signal,
+        query: reschedule ? { reschedule: "true" } : undefined,
+      }),
     enabled: open,
   });
 
   const assign = async (s: SlotSuggestion) => {
+    if (onPick) {
+      onPick(s);
+      return;
+    }
     const id = `${s.technician_id}-${s.start_at}`;
     if (pending) return;
     setPending(id);
@@ -198,9 +213,9 @@ export function SlotSuggestions({ orgId, request, timeZone, onChanged }: Props) 
                   className="mt-auto"
                   disabled={pending !== null}
                   onClick={() => void assign(s)}
-                  aria-label={`Assign ${s.technician_name}, ${formatTimeRange(s.start_at, s.end_at, timeZone)}`}
+                  aria-label={`${reschedule ? "Use for the new time:" : "Assign"} ${s.technician_name}, ${formatTimeRange(s.start_at, s.end_at, timeZone)}`}
                 >
-                  {pending === id ? "Sending…" : "Assign"}
+                  {pending === id ? "Sending…" : reschedule ? "Use this time" : "Assign"}
                 </Button>
               </li>
             );

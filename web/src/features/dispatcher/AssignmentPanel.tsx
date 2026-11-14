@@ -5,6 +5,7 @@ import { AlertTriangle, CheckCircle2, UserX } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { VisitResponseBadge } from "@/components/VisitResponseBadge";
 import { Button } from "@/components/ui/button";
 import { Badge, Card, CardTitle, Skeleton } from "@/components/ui/card";
 import {
@@ -22,7 +23,7 @@ import { messageFor, rejectionMessages } from "@/lib/errors";
 import { formatMinutes, formatTimeRange, isoToZonedLocal, plural, zonedLocalToIso } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 import { REASON_MAX, reasonSchema } from "@/lib/schemas";
-import type { AllowedAction, Candidate, Page, RequestDetail } from "@/lib/types";
+import type { AllowedAction, Candidate, Page, RequestDetail, SlotSuggestion } from "@/lib/types";
 import { newCommandId } from "@/lib/utils";
 
 import { SlotSuggestions } from "./SlotSuggestions";
@@ -106,6 +107,8 @@ export function AssignmentPanel({
   const [unassignReason, setUnassignReason] = useState("");
   const [unassignError, setUnassignError] = useState<string | undefined>();
   const [unassigning, setUnassigning] = useState(false);
+  // Reschedule: the technician of the suggestion the dispatcher picked is listed first.
+  const [pickedTech, setPickedTech] = useState<string | null>(null);
 
   const candidatesKey = queryKeys.candidates(orgId, request.id, slot ?? {});
   const candidates = useQuery({
@@ -191,7 +194,20 @@ export function AssignmentPanel({
   const filter = nameFilter.trim().toLowerCase();
   const items = (candidates.data?.items ?? [])
     .filter((c) => !onlyAvailable || c.eligible)
-    .filter((c) => !filter || c.full_name.toLowerCase().includes(filter) || c.skill_names.some((s) => s.toLowerCase().includes(filter)));
+    .filter((c) => !filter || c.full_name.toLowerCase().includes(filter) || c.skill_names.some((s) => s.toLowerCase().includes(filter)))
+  if (pickedTech) items.sort((a, b) => Number(b.technician_id === pickedTech) - Number(a.technician_id === pickedTech));
+
+  const pick = (s: SlotSuggestion) => {
+    const minutes = Math.round((Date.parse(s.end_at) - Date.parse(s.start_at)) / 60_000);
+    setStartLocal(isoToZonedLocal(s.start_at, timeZone));
+    setDuration(minutes);
+    setSlot({ start_at: s.start_at, end_at: s.end_at });
+    setSlotError(undefined);
+    setSubmitError(null);
+    setPickedTech(s.technician_id);
+    toast.info(`New time filled in. Give a reason and press “Move here” next to ${s.technician_name}.`);
+  };
+  const answer = existing?.customer_response ?? null;
   const eligibleCount = candidates.data?.items.filter((c) => c.eligible).length ?? 0;
 
   return (
@@ -212,7 +228,19 @@ export function AssignmentPanel({
         </div>
       ) : null}
 
-      {mode === "assign" ? <SlotSuggestions orgId={orgId} request={request} timeZone={timeZone} onChanged={onChanged} /> : null}
+      {answer?.response === "CANNOT_ATTEND" ? (
+        <div className="mb-4 flex flex-col gap-1 rounded-md border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-50">
+          <VisitResponseBadge answer={answer} timeZone={timeZone} className="w-fit" />
+          {answer.comment ? <p>“{answer.comment}”</p> : null}
+          <p>The best times below put this window first.</p>
+        </div>
+      ) : null}
+
+      {mode === "assign" ? (
+        <SlotSuggestions orgId={orgId} request={request} timeZone={timeZone} onChanged={onChanged} />
+      ) : (
+        <SlotSuggestions orgId={orgId} request={request} timeZone={timeZone} onChanged={onChanged} onPick={pick} />
+      )}
 
       <form onSubmit={check} noValidate className="mb-4 flex flex-wrap items-end gap-3" aria-label="Visit time">
         <Field id="slot-start" label={mode === "assign" ? "Start" : "New start"} error={slotError} hint={`Time zone ${timeZone}`}>

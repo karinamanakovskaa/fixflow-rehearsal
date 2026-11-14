@@ -119,3 +119,25 @@ export function countWithUnit(count: number, unitPlural: string): string {
   const one = unitPlural.endsWith("s") ? unitPlural.slice(0, -1) : unitPlural;
   return plural(count, one, unitPlural);
 }
+
+/** "Mon 16.11.26" for an instant, in the zone. */
+export function formatShortDate(iso: string, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    weekday: "short",
+    day: "2-digit",
+    month: "2-digit",
+    year: "2-digit",
+  }).formatToParts(new Date(iso));
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("weekday")} ${get("day")}.${get("month")}.${get("year")}`;
+}
+
+/** Visit or wished window: "Mon 16.11.26, 09:00–11:00"; over midnight both dates are shown. */
+export function formatVisitWindow(startIso: string, endIso: string, timeZone: string): string {
+  const startDay = formatShortDate(startIso, timeZone);
+  const endDay = formatShortDate(endIso, timeZone);
+  const from = formatTime(startIso, timeZone);
+  const to = formatTime(endIso, timeZone);
+  return startDay === endDay ? `${startDay}, ${from}–${to}` : `${startDay}, ${from} – ${endDay}, ${to}`;
+}
